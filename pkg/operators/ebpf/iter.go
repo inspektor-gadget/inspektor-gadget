@@ -310,5 +310,5 @@ func isIteratorKindSupported(kind string) bool {
 	//
 	// But at the moment, only a subset is supported by Inspektor Gadget.
 	return isIteratorKindPerPidNs(kind) || isIteratorKindPerNetNs(kind) ||
-		kind == "ksym" || kind == "bpf_map_elem"
+		kind == "ksym" || kind == "bpf_map_elem" || kind == "unix"
 }
