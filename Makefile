@@ -410,6 +410,8 @@ generate-manifests:
 	cat pkg/resources/manifests/namespace.yaml >> pkg/resources/manifests/deploy.yaml
 	HELM_PARAMS="--set skipLabels=true" make -C charts APP_VERSION=latest template
 	cat charts/bin/deploy.yaml >> pkg/resources/manifests/deploy.yaml
+	HELM_PARAMS="--set skipLabels=true --set clientRole.create=true --show-only templates/clientclusterrole.yaml --show-only templates/clientrole.yaml" make -C charts APP_VERSION=latest template
+	cat charts/bin/deploy.yaml > pkg/resources/manifests/client-rbac.yaml
 
 .PHONY: install-headers
 install-headers:

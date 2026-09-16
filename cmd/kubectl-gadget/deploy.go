@@ -114,6 +114,7 @@ var (
 	daemonConfig          string
 	setDaemonConfig       []string
 	dropCapSysAdmin       bool
+	createClientRole      bool
 )
 
 var clusterImagePolicyKind = schema.GroupVersionKind{
@@ -269,6 +270,10 @@ func init() {
 		&dropCapSysAdmin,
 		"drop-cap-sys-admin", false,
 		"Drop CAP_SYS_ADMIN and use CAP_BPF and CAP_PERFMON instead. This disables fanotify-based container detection and use a non-fanotify hook-mode (podinformer/nri/crio)")
+	deployCmd.PersistentFlags().BoolVar(
+		&createClientRole,
+		"create-client-role", false,
+		"create a ClusterRole/Role granting the permissions needed to use Inspektor Gadget. No binding is created, you must bind it to your users yourself")
 	rootCmd.AddCommand(deployCmd)
 }
 
@@ -760,6 +765,16 @@ func runDeploy(cmd *cobra.Command, args []string) error {
 		log.Warnf("You used --verify-image=false, the container image will not be verified")
 	}
 
+	if createClientRole {
+		clientRoleObjects, err := parseK8sYaml(resources.ClientRBAC)
+		if err != nil {
+			return fmt.Errorf("parsing client role: %w", err)
+		}
+
+		objects = append(objects, clientRoleObjects...)
+	}
+
+	gadgetUnchanged := false
 	for _, object := range objects {
 		var currentGadgetDS *appsv1.DaemonSet
 
@@ -962,15 +977,16 @@ func runDeploy(cmd *cobra.Command, args []string) error {
 				return fmt.Errorf("converting data: %w", err)
 			}
 
-			// If the spec of the DaemonSet is the same just return
+			// If the spec of the DaemonSet is the same, there is no rollout to
+			// wait for, but the remaining objects must still be applied.
 			if reflect.DeepEqual(currentGadgetDS.Spec, appliedGadgetDS.Spec) {
 				info("The gadget pod(s) weren't modified!\n")
-				return nil
+				gadgetUnchanged = true
 			}
 		}
 	}
 
-	if printOnly {
+	if printOnly || gadgetUnchanged {
 		return nil
 	}
 	if !wait {
