@@ -21,8 +21,10 @@ import (
 	"syscall"
 )
 
-func copyFileOwner(modelFile string, targetFiles ...string) error {
-	info, err := os.Stat(modelFile)
+// copyFileOwner sets the owner of targetFiles to the one of modelFile. All
+// paths are relative to root.
+func copyFileOwner(root *os.Root, modelFile string, targetFiles ...string) error {
+	info, err := root.Stat(modelFile)
 	if err != nil {
 		return err
 	}
@@ -36,7 +38,7 @@ func copyFileOwner(modelFile string, targetFiles ...string) error {
 		if targetFile == "" {
 			continue
 		}
-		err := os.Chown(targetFile, int(stat.Uid), int(stat.Gid))
+		err := root.Chown(targetFile, int(stat.Uid), int(stat.Gid))
 		if err != nil {
 			return err
 		}
