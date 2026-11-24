@@ -274,6 +274,12 @@ func runBuild(cmd *cobra.Command, opts *cmdOpts) error {
 		if _, err := os.Stat(opts.outputDir); err != nil {
 			return err
 		}
+		// Make --output absolute before changing directory, so the build and
+		// the packaging steps use the same directory.
+		opts.outputDir, err = filepath.Abs(opts.outputDir)
+		if err != nil {
+			return fmt.Errorf("getting absolute path of output directory: %w", err)
+		}
 	} else {
 		// make a temp folder to store the build results
 		tmpDir, err := os.MkdirTemp("", "gadget-build-")
@@ -284,6 +290,12 @@ func runBuild(cmd *cobra.Command, opts *cmdOpts) error {
 
 		opts.outputDir = tmpDir
 	}
+
+	outRoot, err := os.OpenRoot(opts.outputDir)
+	if err != nil {
+		return fmt.Errorf("opening output directory: %w", err)
+	}
+	defer outRoot.Close()
 
 	if opts.path != "." {
 		cwd, err := os.Getwd()
@@ -322,7 +334,13 @@ func runBuild(cmd *cobra.Command, opts *cmdOpts) error {
 		}
 	}
 
-	if _, err := os.Stat(conf.EBPFSource); errors.Is(err, os.ErrNotExist) {
+	gadgetRoot, err := os.OpenRoot(".")
+	if err != nil {
+		return fmt.Errorf("opening gadget directory: %w", err)
+	}
+	defer gadgetRoot.Close()
+
+	if _, err := gadgetRoot.Stat(conf.EBPFSource); errors.Is(err, os.ErrNotExist) {
 		if conf.EBPFSource != DEFAULT_EBPF_SOURCE {
 			return fmt.Errorf("source file %q not found", conf.EBPFSource)
 		}
@@ -331,17 +349,17 @@ func runBuild(cmd *cobra.Command, opts *cmdOpts) error {
 
 	var hasEBPFSource, hasMetadata, hasWasm, hasGo bool
 	if conf.EBPFSource != "" {
-		if _, err := os.Stat(conf.EBPFSource); err == nil {
+		if _, err := gadgetRoot.Stat(conf.EBPFSource); err == nil {
 			hasEBPFSource = true
 		}
 	}
 	if conf.Metadata != "" {
-		if _, err := os.Stat(conf.Metadata); err == nil {
+		if _, err := gadgetRoot.Stat(conf.Metadata); err == nil {
 			hasMetadata = true
 		}
 	}
 	if conf.Wasm != "" {
-		if _, err := os.Stat(conf.Wasm); err == nil {
+		if _, err := gadgetRoot.Stat(conf.Wasm); err == nil {
 			hasWasm = true
 		}
 	}
@@ -395,25 +413,35 @@ func runBuild(cmd *cobra.Command, opts *cmdOpts) error {
 		}
 	}
 
+	if strings.HasSuffix(conf.Wasm, ".wasm") {
+		// User provided an already-built wasm file, copy it to the output
+		// directory, so all objects are read from there.
+		wasm, err := gadgetRoot.ReadFile(conf.Wasm)
+		if err != nil {
+			return fmt.Errorf("reading wasm file: %w", err)
+		}
+		if err := outRoot.WriteFile("program.wasm", wasm, 0o644); err != nil {
+			return fmt.Errorf("copying wasm file to output directory: %w", err)
+		}
+	}
+
 	// TODO: make this configurable?
 	archs := []string{oci.ArchAmd64, oci.ArchArm64}
 	objectsPaths := map[string]*oci.ObjectPath{}
 
+	// Paths are relative to the output directory.
 	for _, arch := range archs {
 		obj := &oci.ObjectPath{}
 
 		if conf.EBPFSource != "" {
-			obj.EBPF = filepath.Join(opts.outputDir, arch+".bpf.o")
+			obj.EBPF = arch + ".bpf.o"
 		}
 
 		// TODO: the same wasm file is provided for all architectures. Should we allow per-arch
 		// wasm files?
-		if strings.HasSuffix(conf.Wasm, ".wasm") {
-			// User provided an already-built wasm file
-			obj.Wasm = conf.Wasm
-		} else if conf.Wasm != "" {
-			// User provided a source file to build wasm from
-			obj.Wasm = filepath.Join(opts.outputDir, "program.wasm")
+		if conf.Wasm != "" {
+			// Either built from source or copied above.
+			obj.Wasm = "program.wasm"
 		}
 
 		if opts.btfgen {
@@ -422,14 +450,15 @@ func runBuild(cmd *cobra.Command, opts *cmdOpts) error {
 				archClean = "x86_64"
 			}
 
-			obj.Btfgen = filepath.Join(opts.outputDir, fmt.Sprintf("btfs-%s.tar.gz", archClean))
+			obj.Btfgen = fmt.Sprintf("btfs-%s.tar.gz", archClean)
 		}
 
 		objectsPaths[arch] = obj
 	}
 
 	buildOpts := &oci.BuildGadgetImageOpts{
-		EBPFSourcePath:   conf.EBPFSource,
+		SourceRoot:       gadgetRoot,
+		OutputRoot:       outRoot,
 		ObjectPaths:      objectsPaths,
 		MetadataPath:     conf.Metadata,
 		UpdateMetadata:   opts.updateMetadata,
