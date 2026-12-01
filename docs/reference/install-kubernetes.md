@@ -299,7 +299,25 @@ different supported modes can be set by using the
   Inspektor Gadget registers with the runtime over
   `/run/nri/nri.sock` and receives existing containers as well as
   lifecycle events. NRI is available in containerd 1.7 and CRI-O 1.26 and is
-  enabled by default in containerd 2.0 and CRI-O 1.30.
+  enabled by default in containerd 2.0 and CRI-O 1.30. Unlike `auto`, this
+  mode does not fall back to another mode: Inspektor Gadget fails to start if
+  NRI is unavailable. Set `fallback-podinformer` to `false` to detect
+  containers with NRI only.
+
+  NRI is only used if the runtime serving the NRI socket is the one used by
+  the kubelet. For example, with `cri-dockerd` (e.g. minikube's docker
+  driver), containerd serves the NRI socket, but the pods are created through
+  dockerd, which does not go through containerd's CRI plugin, so NRI would not
+  report them. In this case, `auto` falls back to another mode and `nri` fails
+  to start.
+
+  As of November 2026, the default node images of AKS, EKS (Amazon Linux 2023
+  and Bottlerocket) and GKE use containerd 2.x for current Kubernetes versions,
+  so NRI is enabled. NRI was tested on AKS. Older node images with containerd
+  1.7 (e.g. AKS with `--os-sku Ubuntu2204`, or older EKS and GKE Kubernetes
+  versions) do not enable NRI by default, and GKE Autopilot does not allow
+  access to the NRI socket. To check a node, look for the NRI socket on the
+  host, e.g. `/var/run/nri/nri.sock`.
 - `fanotify+ebpf`:  Uses the Linux
   [fanotify](https://man7.org/linux/man-pages/man7/fanotify.7.html) API and an
   eBPF module. It works with both runc and crun. It works regardless of the
