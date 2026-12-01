@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/containerd/nri/pkg/api"
+	nrilog "github.com/containerd/nri/pkg/log"
 	"github.com/containerd/nri/pkg/stub"
 	securejoin "github.com/cyphar/filepath-securejoin"
 	log "github.com/sirupsen/logrus"
@@ -104,6 +105,7 @@ func WithNRIForRuntime(socketPath string, expectedRuntime types.RuntimeName) Con
 			// Only observe containers, after other plugins adjusted them.
 			stub.WithPluginIdx("90"),
 			stub.WithSocketPath(socketPath),
+			stub.WithLogger(nriLogger{}),
 			stub.WithOnClose(func() {
 				select {
 				case plugin.closed <- struct{}{}:
@@ -139,6 +141,28 @@ func WithNRIForRuntime(socketPath string, expectedRuntime types.RuntimeName) Con
 
 		return nil
 	}
+}
+
+// nriLogger logs the NRI stub's messages. The stub logs each registration
+// step at info level, which is only useful when debugging.
+type nriLogger struct{}
+
+var _ nrilog.Logger = nriLogger{}
+
+func (nriLogger) Debugf(_ context.Context, format string, args ...any) {
+	log.Debugf("NRI: "+format, args...)
+}
+
+func (nriLogger) Infof(_ context.Context, format string, args ...any) {
+	log.Debugf("NRI: "+format, args...)
+}
+
+func (nriLogger) Warnf(_ context.Context, format string, args ...any) {
+	log.Warnf("NRI: "+format, args...)
+}
+
+func (nriLogger) Errorf(_ context.Context, format string, args ...any) {
+	log.Errorf("NRI: "+format, args...)
 }
 
 // Container hooks to detect new containers, see WithContainerHook.
