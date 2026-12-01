@@ -52,6 +52,39 @@ const (
 	crioContainerNameAnnotation = "io.kubernetes.cri-o.Name"
 )
 
+// nriPlugin is an NRI plugin that only observes containers. See
+// https://github.com/containerd/nri#plugin-registration and
+// https://github.com/containerd/nri/blob/main/docs/nri-container-lifecycle.svg
+// for the NRI side.
+//
+//  1. WithNRIConfig starts the stub, which connects to the runtime's NRI
+//     socket and registers the plugin.
+//  2. The runtime calls Configure, where the plugin checks the runtime and
+//     creates a CRI client for enrichment.
+//  3. The runtime calls Synchronize with the existing pods and containers:
+//     the running ones are added, and the previously known ones that are
+//     gone are removed.
+//  4. The runtime then calls StartContainer, StopContainer and
+//     RemoveContainer as containers come and go.
+//
+// StartContainer blocks the runtime on purpose: the container's process
+// exists but its entrypoint has not run yet, so waiting until the container
+// is added lets gadgets enrich and filter its first events. The wait is
+// bounded below the NRI request timeout; after that, the container is added
+// asynchronously.
+//
+// All callbacks push their events to a queue processed in order by run(), so
+// that a container start is never handled before a pending Synchronize.
+// Adding a container can need calls to the runtime over CRI (PID with CRI-O <
+// 1.36, image details if NRI lacks them) and to the Kubernetes API (if the
+// pod has no labels). They run on this queue, so that the container is fully
+// enriched before its entrypoint runs, but they can delay the next events.
+// Only the owner reference lookup, which can take up to
+// nriOwnerLookupTimeout, goes to a second queue processed by runDeferred().
+//
+// If the connection to the runtime is lost, e.g. when containerd or CRI-O
+// restarts, reconnect() registers the plugin again, and the runtime sends a
+// new Synchronize (steps 1-3).
 type nriPlugin struct {
 	cc             *ContainerCollection
 	runtimeName    types.RuntimeName
@@ -67,8 +100,8 @@ type nriPlugin struct {
 	mu sync.Mutex
 
 	eventsMu sync.Mutex
-	// NRI callbacks must return promptly, so lifecycle and slow enrichment work
-	// are queued independently without blocking the runtime.
+	// Lifecycle events and slow enrichment work are queued independently, so
+	// slow enrichment does not delay lifecycle events. See nriPlugin.
 	events         []func()
 	deferredEvents []func(context.Context)
 	wg             sync.WaitGroup
@@ -239,6 +272,9 @@ func resolveNRISocketPath(socketPath string) string {
 	return hostSocketPath
 }
 
+// Configure is called by the runtime when the plugin registers. Returning an
+// error makes the registration, and so stub.Start, fail. Returning a mask of
+// 0 subscribes to the events of the handlers nriPlugin implements.
 func (p *nriPlugin) Configure(_ context.Context, _ string, runtime, _ string) (stub.EventMask, error) {
 	runtimeName := types.String2RuntimeName(runtime)
 
@@ -330,7 +366,10 @@ func (p *nriPlugin) synchronize(pods []*api.PodSandbox, containers []*api.Contai
 // before it is resumed. Wait until the container is added so that gadgets see
 // it before its entrypoint runs. The add goes through the event queue so it
 // stays ordered after a pending Synchronize. Waiting is bounded below the NRI
-// request timeout, because a timeout makes the runtime drop the plugin.
+// request timeout, because a timeout makes the runtime drop the plugin unless
+// it supports KeepConnected. If the wait times out, the container is still
+// added, but its entrypoint can run first, and gadgets can miss its first
+// events.
 func (p *nriPlugin) StartContainer(ctx context.Context, pod *api.PodSandbox, container *api.Container) error {
 	done := make(chan struct{})
 	p.enqueue(func() {
@@ -455,6 +494,8 @@ func (p *nriPlugin) addContainer(pod *api.PodSandbox, container *api.Container) 
 	if !p.cc.k8sEnrichment {
 		return true
 	}
+	// The owner reference can take up to nriOwnerLookupTimeout. Look it up
+	// on the deferred queue so it does not delay the next lifecycle events.
 	p.enqueueDeferred(func(ctx context.Context) {
 		if p.cc.GetContainer(container.GetId()) != c {
 			return
@@ -597,6 +638,11 @@ func (p *nriPlugin) removeAllContainers() {
 	}
 }
 
+// reconnect starts the stub again each time its connection to the runtime is
+// lost, for whatever reason (e.g. runtime restart, or the runtime
+// disconnecting the plugin), with an exponential backoff. The known containers
+// are kept meanwhile; the Synchronize after reconnecting removes the ones that
+// are gone.
 func (p *nriPlugin) reconnect(ctx context.Context) {
 	defer p.wg.Done()
 	for {
