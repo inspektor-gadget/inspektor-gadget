@@ -120,6 +120,10 @@ func WithNRIConfig(config NRIConfig) ContainerCollectionOption {
 			stub.WithPluginIdx("90"),
 			stub.WithSocketPath(socketPath),
 			stub.WithLogger(logger),
+			// IG only observes containers: if it is slow, e.g. when
+			// StartContainer waits for the container to be added, the
+			// runtime should neither fail the request nor disconnect IG.
+			stub.WithFailurePolicy(&api.FailurePolicy{KeepConnected: true}),
 			stub.WithOnClose(func() {
 				select {
 				case plugin.closed <- struct{}{}:
