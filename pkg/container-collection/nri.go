@@ -21,6 +21,7 @@ import (
 	"math"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/containerd/nri/pkg/api"
@@ -81,31 +82,44 @@ type nriPlugin struct {
 // If socketPath does not exist and HOST_ROOT is set (e.g. /host with "kubectl
 // debug node"), socketPath is looked up under HOST_ROOT.
 func WithNRI(socketPath string) ContainerCollectionOption {
-	return WithNRIForRuntime(socketPath, "")
+	return WithNRIConfig(NRIConfig{SocketPath: socketPath})
 }
 
-// WithNRIForRuntime is like WithNRI, but fails if the runtime serving NRI is
-// not expectedRuntime, e.g. the kubelet's container runtime. An empty
-// expectedRuntime accepts any runtime.
-func WithNRIForRuntime(socketPath string, expectedRuntime types.RuntimeName) ContainerCollectionOption {
+// NRIConfig configures WithNRIConfig.
+type NRIConfig struct {
+	// SocketPath is the NRI socket, see WithNRI.
+	SocketPath string
+	// ExpectedRuntime, if set, makes the plugin fail to start if the runtime
+	// serving NRI is not this one, e.g. the kubelet's container runtime.
+	ExpectedRuntime types.RuntimeName
+	// HasFallback means that the caller uses another container hook if NRI
+	// fails to start. The errors logged by the NRI stub while starting are
+	// then expected and logged at debug level. The error is still returned.
+	HasFallback bool
+}
+
+// WithNRIConfig is like WithNRI, with more options.
+func WithNRIConfig(config NRIConfig) ContainerCollectionOption {
 	return func(cc *ContainerCollection) error {
-		socketPath = resolveNRISocketPath(socketPath)
+		socketPath := resolveNRISocketPath(config.SocketPath)
 		plugin := &nriPlugin{
 			cc:              cc,
-			expectedRuntime: expectedRuntime,
+			expectedRuntime: config.ExpectedRuntime,
 			closed:          make(chan struct{}, 1),
 			wakeup:          make(chan struct{}, 1),
 			deferredWakeup:  make(chan struct{}, 1),
 			containers:      make(map[string]struct{}),
 		}
 
+		logger := &nriLogger{}
+		logger.errorsAsDebug.Store(config.HasFallback)
 		nriStub, err := stub.New(
 			plugin,
 			stub.WithPluginName("inspektor-gadget"),
 			// Only observe containers, after other plugins adjusted them.
 			stub.WithPluginIdx("90"),
 			stub.WithSocketPath(socketPath),
-			stub.WithLogger(nriLogger{}),
+			stub.WithLogger(logger),
 			stub.WithOnClose(func() {
 				select {
 				case plugin.closed <- struct{}{}:
@@ -129,6 +143,9 @@ func WithNRIForRuntime(socketPath string, expectedRuntime types.RuntimeName) Con
 			plugin.closeRuntime()
 			return fmt.Errorf("starting NRI plugin: %w", err)
 		}
+		// Errors after a successful start, e.g. when reconnecting, are
+		// not expected any more.
+		logger.errorsAsDebug.Store(false)
 
 		plugin.wg.Add(1)
 		go plugin.reconnect(ctx)
@@ -145,23 +162,29 @@ func WithNRIForRuntime(socketPath string, expectedRuntime types.RuntimeName) Con
 
 // nriLogger logs the NRI stub's messages. The stub logs each registration
 // step at info level, which is only useful when debugging.
-type nriLogger struct{}
+type nriLogger struct {
+	errorsAsDebug atomic.Bool
+}
 
-var _ nrilog.Logger = nriLogger{}
+var _ nrilog.Logger = &nriLogger{}
 
-func (nriLogger) Debugf(_ context.Context, format string, args ...any) {
+func (*nriLogger) Debugf(_ context.Context, format string, args ...any) {
 	log.Debugf("NRI: "+format, args...)
 }
 
-func (nriLogger) Infof(_ context.Context, format string, args ...any) {
+func (*nriLogger) Infof(_ context.Context, format string, args ...any) {
 	log.Debugf("NRI: "+format, args...)
 }
 
-func (nriLogger) Warnf(_ context.Context, format string, args ...any) {
+func (*nriLogger) Warnf(_ context.Context, format string, args ...any) {
 	log.Warnf("NRI: "+format, args...)
 }
 
-func (nriLogger) Errorf(_ context.Context, format string, args ...any) {
+func (l *nriLogger) Errorf(_ context.Context, format string, args ...any) {
+	if l.errorsAsDebug.Load() {
+		log.Debugf("NRI: "+format, args...)
+		return
+	}
 	log.Errorf("NRI: "+format, args...)
 }
 
@@ -186,7 +209,7 @@ func WithContainerHook(hook, nriSocketPath string, fanotify ContainerCollectionO
 		case ContainerHookNRI:
 			return WithNRI(nriSocketPath)(cc)
 		case ContainerHookAuto:
-			if err := WithNRI(nriSocketPath)(cc); err != nil {
+			if err := WithNRIConfig(NRIConfig{SocketPath: nriSocketPath, HasFallback: true})(cc); err != nil {
 				log.Debugf("NRI unavailable, using fanotify: %s", err)
 				return fanotify(cc)
 			}

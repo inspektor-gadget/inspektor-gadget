@@ -17,12 +17,15 @@ package containercollection
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/containerd/nri/pkg/api"
+	log "github.com/sirupsen/logrus"
+	logrustest "github.com/sirupsen/logrus/hooks/test"
 	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
@@ -219,6 +222,39 @@ func TestNRIPluginConfigureExpectedRuntime(t *testing.T) {
 	plugin = &nriPlugin{cc: cc}
 	_, err = plugin.Configure(context.Background(), "", "cri-o", "1.36.0")
 	require.NoError(t, err)
+}
+
+func TestNRILoggerLevels(t *testing.T) {
+	std := log.StandardLogger()
+	oldOut, oldLevel := std.Out, std.GetLevel()
+	hook := &logrustest.Hook{}
+	oldHooks := std.ReplaceHooks(log.LevelHooks{})
+	std.AddHook(hook)
+	std.SetOutput(io.Discard)
+	std.SetLevel(log.DebugLevel)
+	t.Cleanup(func() {
+		std.ReplaceHooks(oldHooks)
+		std.SetOutput(oldOut)
+		std.SetLevel(oldLevel)
+	})
+
+	nl := &nriLogger{}
+	logged := func(f func(ctx context.Context, format string, args ...any)) log.Level {
+		hook.Reset()
+		f(context.Background(), "msg %d", 1)
+		entry := hook.LastEntry()
+		require.NotNil(t, entry)
+		require.Equal(t, "NRI: msg 1", entry.Message)
+		return entry.Level
+	}
+
+	require.Equal(t, log.DebugLevel, logged(nl.Infof))
+	require.Equal(t, log.WarnLevel, logged(nl.Warnf))
+	require.Equal(t, log.ErrorLevel, logged(nl.Errorf))
+
+	nl.errorsAsDebug.Store(true)
+	require.Equal(t, log.DebugLevel, logged(nl.Errorf))
+	require.Equal(t, log.WarnLevel, logged(nl.Warnf))
 }
 
 func TestNRIPluginGetsMissingPidFromRuntime(t *testing.T) {

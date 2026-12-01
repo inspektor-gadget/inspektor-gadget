@@ -159,7 +159,7 @@ func hookMode2ccOpts(node, hookMode, nriSocketPath string, fallbackPodInformer b
 		podInformerUsed = true
 	case "nri":
 		log.Infof("KubeManager: hook mode: nri")
-		ccOpts = append(ccOpts, nriOption(node, nriSocketPath))
+		ccOpts = append(ccOpts, nriOption(node, nriSocketPath, false))
 	case "podinformer":
 		log.Infof("KubeManager: hook mode: podinformer")
 		ccOpts = append(ccOpts, containercollection.WithPodInformer(node))
@@ -197,19 +197,25 @@ func nodeRuntimeName(node string) (types.RuntimeName, error) {
 }
 
 // nriOption uses NRI only if NRI is served by the kubelet's container runtime.
-func nriOption(node, nriSocketPath string) containercollection.ContainerCollectionOption {
+// hasFallback is set in auto mode, where other hook modes are tried if NRI
+// fails to start.
+func nriOption(node, nriSocketPath string, hasFallback bool) containercollection.ContainerCollectionOption {
 	return func(cc *containercollection.ContainerCollection) error {
 		runtimeName, err := nodeRuntimeName(node)
 		if err != nil {
 			return fmt.Errorf("getting the node container runtime: %w", err)
 		}
-		return containercollection.WithNRIForRuntime(nriSocketPath, runtimeName)(cc)
+		return containercollection.WithNRIConfig(containercollection.NRIConfig{
+			SocketPath:      nriSocketPath,
+			ExpectedRuntime: runtimeName,
+			HasFallback:     hasFallback,
+		})(cc)
 	}
 }
 
 func autoHookOption(node, nriSocketPath string, fallbackPodInformer bool) containercollection.ContainerCollectionOption {
 	return func(cc *containercollection.ContainerCollection) error {
-		if err := nriOption(node, nriSocketPath)(cc); err == nil {
+		if err := nriOption(node, nriSocketPath, true)(cc); err == nil {
 			log.Infof("KubeManager: hook mode: nri (auto)")
 			if fallbackPodInformer {
 				return containercollection.WithFallbackPodInformer(node)(cc)
