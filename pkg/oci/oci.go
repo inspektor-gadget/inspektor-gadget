@@ -189,7 +189,7 @@ func VerifyGadgetImage(ctx context.Context, image string, imgOpts *ImageOptions)
 				return fmt.Errorf("creating remote repository: %w", err)
 			}
 
-			desc, err := imageStore.Resolve(ctx, imageRef.String())
+			desc, err := resolveVerified(ctx, imageStore, imageRef.String())
 			if err != nil {
 				return fmt.Errorf("resolving %q in local store: %w", image, err)
 			}
@@ -265,7 +265,7 @@ func pullIfNotExist(ctx context.Context, imageStore oras.Target, authOpts *AuthO
 		return fmt.Errorf("normalizing image: %w", err)
 	}
 
-	_, err = imageStore.Resolve(ctx, targetImage.String())
+	_, err = resolveVerified(ctx, imageStore, targetImage.String())
 	if err == nil {
 		return nil
 	}
@@ -370,7 +370,7 @@ func tagGadgetImage(ctx context.Context, srcImage, dstImage string) (*GadgetImag
 		return nil, fmt.Errorf("getting oci store: %w", err)
 	}
 
-	targetDescriptor, err := ociStore.Resolve(context.TODO(), src.String())
+	targetDescriptor, err := resolveVerified(ctx, ociStore, src.String())
 	if err != nil {
 		// Error message not that helpful
 		return nil, fmt.Errorf("resolving src: %w", err)
@@ -587,7 +587,7 @@ func getGadgetImageDescriptor(ctx context.Context, store *oci.Store, fullTag str
 		Tag:        tag,
 	}
 
-	desc, err := store.Resolve(ctx, fullTag)
+	desc, err := resolveVerified(ctx, store, fullTag)
 	if err != nil {
 		return nil, fmt.Errorf("found tag %q but couldn't get a descriptor for it: %w", fullTag, err)
 	}
@@ -762,6 +762,28 @@ func normalizeImageName(image string) (reference.Named, error) {
 	return reference.TagNameOnly(name), nil
 }
 
+// resolveVerified resolves ref in target. If ref pins a digest, it ensures the
+// resolved descriptor matches it. The OCI store resolves references as plain
+// strings, so an entry named "repo@sha256:X" could point to any content.
+func resolveVerified(ctx context.Context, target content.Resolver, ref string) (ocispec.Descriptor, error) {
+	desc, err := target.Resolve(ctx, ref)
+	if err != nil {
+		return ocispec.Descriptor{}, err
+	}
+
+	named, err := reference.ParseNormalizedNamed(ref)
+	if err != nil {
+		// Not a parseable image reference (e.g. a bare digest); nothing to check.
+		return desc, nil
+	}
+	if digested, ok := named.(reference.Digested); ok && digested.Digest() != desc.Digest {
+		return ocispec.Descriptor{}, fmt.Errorf("image %q resolves to digest %s in local store, expected %s",
+			ref, desc.Digest, digested.Digest())
+	}
+
+	return desc, nil
+}
+
 func getHostString(repository string) (string, error) {
 	repo, err := reference.Parse(repository)
 	if err != nil {
@@ -856,7 +878,7 @@ func newRepository(image reference.Named, authOpts *AuthOptions) (*remote.Reposi
 }
 
 func getImageListDescriptor(ctx context.Context, target oras.ReadOnlyTarget, reference string) (ocispec.Index, error) {
-	imageListDescriptor, err := target.Resolve(ctx, reference)
+	imageListDescriptor, err := resolveVerified(ctx, target, reference)
 	if err != nil {
 		return ocispec.Index{}, fmt.Errorf("resolving image %q: %w", reference, err)
 	}
@@ -907,7 +929,7 @@ func ensureImage(ctx context.Context, imageStore oras.GraphTarget, image string,
 		if err != nil {
 			return fmt.Errorf("normalizing image: %w", err)
 		}
-		if _, err := imageStore.Resolve(ctx, targetImage.String()); err != nil {
+		if _, err := resolveVerified(ctx, imageStore, targetImage.String()); err != nil {
 			return fmt.Errorf("resolving image %q on local registry: %w", targetImage.String(), err)
 		}
 	}
@@ -922,7 +944,7 @@ func ensureImage(ctx context.Context, imageStore oras.GraphTarget, image string,
 
 		imageStr := normalizedImage.String()
 
-		desc, err := imageStore.Resolve(ctx, imageStr)
+		desc, err := resolveVerified(ctx, imageStore, imageStr)
 		if err != nil {
 			return fmt.Errorf("resolving image %q on local registry: %w", imageStr, err)
 		}
