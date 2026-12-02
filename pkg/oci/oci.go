@@ -364,6 +364,9 @@ func tagGadgetImage(ctx context.Context, srcImage, dstImage string) (*GadgetImag
 	if err != nil {
 		return nil, fmt.Errorf("normalizing dst image: %w", err)
 	}
+	if _, ok := dst.(reference.Digested); ok {
+		return nil, fmt.Errorf("refusing to create a tag with a digest reference %q", dstImage)
+	}
 
 	ociStore, err := newLocalOciStore()
 	if err != nil {
