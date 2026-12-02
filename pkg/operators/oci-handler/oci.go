@@ -395,8 +395,6 @@ func (o *OciHandlerInstance) init(gadgetCtx operators.GadgetContext) error {
 		Logger: gadgetCtx.Logger(),
 	}
 
-	gadgetCtx.Logger().Debugf("image options: %+v", imgOpts)
-
 	target := gadgetCtx.OrasTarget()
 	// If the target wasn't explicitly set, use the local store. In this case we
 	// need to be sure the image is available.

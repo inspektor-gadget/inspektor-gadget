@@ -1,4 +1,4 @@
-// Copyright 2023 The Inspektor Gadget authors
+// Copyright 2023-2026 The Inspektor Gadget authors
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -18,6 +18,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"testing"
 
 	"github.com/opencontainers/go-digest"
@@ -28,6 +29,73 @@ import (
 	"oras.land/oras-go/v2/content/oci"
 	"oras.land/oras-go/v2/registry"
 )
+
+func TestSecretRedaction(t *testing.T) {
+	t.Parallel()
+
+	const secret = `{"auths":{"registry.example.com":{"auth":"c2VjcmV0"}}}`
+	raw := []byte(secret)
+
+	tests := []struct {
+		name     string
+		secret   []byte
+		expected string
+		// Representations of the secret that must never appear in the output.
+		forbidden []string
+	}{
+		{
+			name:     "set",
+			secret:   raw,
+			expected: "<redacted>",
+			forbidden: []string{
+				secret,
+				"c2VjcmV0",
+				fmt.Sprintf("%v", raw),
+				fmt.Sprintf("%x", raw),
+				fmt.Sprintf("%#v", raw),
+			},
+		},
+		{
+			name:     "nil",
+			secret:   nil,
+			expected: "<empty>",
+		},
+		{
+			name:     "empty",
+			secret:   []byte{},
+			expected: "<empty>",
+		},
+	}
+	verbs := []string{"%v", "%+v", "%#v", "%s", "%q", "%x", "%X", "%d"}
+
+	for _, tt := range tests {
+		auth := AuthOptions{AuthFile: "/some/file", SecretBytes: tt.secret}
+		values := map[string]any{
+			"Secret":        Secret(tt.secret),
+			"AuthOptions":   auth,
+			"*AuthOptions":  &auth,
+			"ImageOptions":  ImageOptions{AuthOptions: auth},
+			"*ImageOptions": &ImageOptions{AuthOptions: auth},
+		}
+
+		// Raw bytes must still be usable by consumers.
+		require.Equal(t, string(tt.secret), string(auth.SecretBytes))
+
+		for name, val := range values {
+			for _, verb := range verbs {
+				t.Run(tt.name+"/"+name+"/"+verb, func(t *testing.T) {
+					t.Parallel()
+
+					out := fmt.Sprintf(verb, val)
+					for _, f := range tt.forbidden {
+						require.NotContains(t, out, f)
+					}
+					require.Contains(t, out, tt.expected)
+				})
+			}
+		}
+	}
+}
 
 func TestExtendedCopyPreservesReferrers(t *testing.T) {
 	t.Parallel()
