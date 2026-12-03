@@ -2688,6 +2688,14 @@ jobs:
       fail-fast: false
       matrix:
         runtime: [docker, containerd, cri-o]
+        hook-mode: [auto]
+        # Detect containers with NRI only, without the fallback pod
+        # informer. Docker (cri-dockerd) does not support NRI.
+        include:
+          - runtime: containerd
+            hook-mode: nri
+          - runtime: cri-o
+            hook-mode: nri
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
@@ -2740,7 +2748,8 @@ jobs:
         gadget_verify_image: ${{ github.event_name == 'pull_request' || needs.check-secrets.outputs.cosign == 'true' }}
         gadget_insecure_registry: ${{ steps.minikube.outputs.gadget-insecure-registry }}
         gadget_public_key: ${{ steps.minikube.outputs.gadget-public-key }}
-        test_summary_suffix: ${{ matrix.runtime }}
+        hook_mode: ${{ matrix.hook-mode == 'nri' && 'nri' || '' }}
+        test_summary_suffix: ${{ matrix.runtime }}${{ matrix.hook-mode == 'nri' && '-nri' || '' }}
 
   publish-test-reports:
     name: Publish test reports

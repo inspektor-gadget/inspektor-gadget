@@ -35,6 +35,10 @@ inputs:
   test_summary_suffix:
     description: 'Suffix of the test summary file'
     required: true
+  hook_mode:
+    description: 'Kubemanager hook mode. If set, the fallback pod informer is disabled, so containers are only detected with this hook mode.'
+    required: false
+    default: ''
 
 runs:
   using: "composite"
@@ -54,6 +58,7 @@ runs:
         GADGET_PUBLIC_KEY: ${{ inputs.gadget_public_key }}
         CONTAINER_REPO: ${{ inputs.container_repo }}
         IMAGE_TAG: ${{ inputs.image_tag }}
+        HOOK_MODE: ${{ inputs.hook_mode }}
       run: |
         tar zxvf /home/runner/work/inspektor-gadget/inspektor-gadget/kubectl-gadget-linux-amd64.tar.gz
         extra_flags=()
@@ -73,6 +78,10 @@ runs:
             echo '  - |'
             sed 's/^/    /' <<< "${GADGET_PUBLIC_KEY}"
           } >> "${daemon_config}"
+        fi
+        if [[ -n "${HOOK_MODE}" ]]; then
+          printf 'operator.kubemanager.hook-mode: %s\n' "${HOOK_MODE}" >> "${daemon_config}"
+          printf 'operator.kubemanager.fallback-podinformer: false\n' >> "${daemon_config}"
         fi
         echo "daemon-config=${daemon_config}" >> "${GITHUB_OUTPUT}"
         ./kubectl-gadget deploy --daemon-config="${daemon_config}" "${extra_flags[@]}" --debug --experimental --image="${CONTAINER_REPO}:${IMAGE_TAG}"
