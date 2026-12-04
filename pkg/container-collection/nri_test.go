@@ -17,6 +17,7 @@ package containercollection
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -56,7 +57,17 @@ func TestResolveNRISocketPath(t *testing.T) {
 
 type fakeNRIRuntimeClient struct {
 	getContainerCalls int
+	getPodLabelsCalls int
+	podSandboxID      string
+	podLabelsErr      error
 	pid               int
+	podLabels         map[string]string
+}
+
+func (f *fakeNRIRuntimeClient) GetPodLabels(sandboxID string) (map[string]string, error) {
+	f.getPodLabelsCalls++
+	f.podSandboxID = sandboxID
+	return f.podLabels, f.podLabelsErr
 }
 
 func (*fakeNRIRuntimeClient) GetContainers() ([]*runtimeclient.ContainerData, error) {
@@ -70,6 +81,11 @@ func (f *fakeNRIRuntimeClient) GetContainer(id string) (*runtimeclient.Container
 			ContainerID:          id,
 			ContainerImageID:     "sha256:image-id",
 			ContainerImageDigest: "sha256:image-digest",
+		},
+		K8s: runtimeclient.K8sContainerData{
+			BasicK8sMetadata: types.BasicK8sMetadata{
+				PodLabels: f.podLabels,
+			},
 		},
 	}, nil
 }
@@ -152,6 +168,7 @@ func TestNRIPluginContainerLifecycle(t *testing.T) {
 		Namespace: "namespace",
 		Labels:    map[string]string{"app": "test"},
 	}
+	plugin.runtime = &fakeNRIRuntimeClient{podLabels: pod.Labels}
 	running := &api.Container{
 		Id:           "running",
 		PodSandboxId: pod.Id,
@@ -306,9 +323,19 @@ func TestNRIPluginEnrichesCrioImageMetadata(t *testing.T) {
 }
 
 func TestNRIPluginUsesNRIMetadata(t *testing.T) {
+	for _, runtimeName := range []types.RuntimeName{types.RuntimeNameCrio, types.RuntimeNameContainerd} {
+		t.Run(runtimeName.String(), func(t *testing.T) {
+			testNRIPluginUsesNRIMetadata(t, runtimeName)
+		})
+	}
+}
+
+func testNRIPluginUsesNRIMetadata(t *testing.T, runtimeName types.RuntimeName) {
+	t.Helper()
+
 	cc := newNRIContainerCollection(t)
 	plugin := newNRIPlugin(t, cc)
-	plugin.runtimeName = types.RuntimeNameCrio
+	plugin.runtimeName = runtimeName
 	runtimeClient := &fakeNRIRuntimeClient{}
 	plugin.runtime = runtimeClient
 
@@ -320,7 +347,6 @@ func TestNRIPluginUsesNRIMetadata(t *testing.T) {
 			"io.kubernetes.pod.name":       "pod",
 			"io.kubernetes.pod.namespace":  "namespace",
 			"io.kubernetes.pod.uid":        "uid",
-			"io.cri-containerd.kind":       "sandbox",
 			"oci_runtime_type":             "io.containerd.runc.v2",
 		},
 	}
@@ -337,12 +363,131 @@ func TestNRIPluginUsesNRIMetadata(t *testing.T) {
 	container := cc.GetContainer("container")
 	require.NotNil(t, container)
 	require.Zero(t, runtimeClient.getContainerCalls)
+	require.Zero(t, runtimeClient.getPodLabelsCalls)
 	require.Equal(t, "docker.io/library/busybox:1.36", container.Runtime.ContainerImageName)
 	require.Equal(t, "sha256:manifest", container.Runtime.ContainerImageDigest)
 	require.Equal(t, "sha256:config", container.Runtime.ContainerImageID)
-	require.Equal(t, "k8s_container_pod_namespace_uid_0", container.Runtime.ContainerName)
+	if runtimeName == types.RuntimeNameCrio {
+		require.Equal(t, "k8s_container_pod_namespace_uid_0", container.Runtime.ContainerName)
+	} else {
+		require.Equal(t, "container", container.Runtime.ContainerName)
+	}
 	require.Equal(t, "container", container.K8s.ContainerName)
 	require.Equal(t, map[string]string{"app": "demo"}, container.K8s.PodLabels)
+}
+
+func TestNRIPluginUsesCRIPodLabels(t *testing.T) {
+	for _, withImage := range []bool{false, true} {
+		t.Run(fmt.Sprintf("nri-image=%t", withImage), func(t *testing.T) {
+			cc := newNRIContainerCollection(t)
+			plugin := newNRIPlugin(t, cc)
+			podLabels := map[string]string{
+				"app":             "demo",
+				"INCLUDES_SOURCE": "user-defined",
+			}
+			runtimeClient := &fakeNRIRuntimeClient{podLabels: podLabels}
+			plugin.runtime = runtimeClient
+
+			pod := &api.PodSandbox{
+				Id: "pod", Name: "pod", Namespace: "namespace",
+				Labels: map[string]string{
+					"io.cri-containerd.kind": "sandbox",
+					"app":                    "demo",
+					"INCLUDES_SOURCE":        "/source.tar.xz",
+					"SOURCES_INCLUDED":       "./build/pause/",
+					"image-label":            "not-a-pod-label",
+				},
+			}
+			nriContainer := &api.Container{
+				Id: "container", Name: "container", Pid: 123,
+			}
+			if withImage {
+				nriContainer.Image = &api.Image{
+					Name:         "docker.io/library/busybox:1.36",
+					Digest:       "sha256:manifest",
+					ConfigDigest: "sha256:config",
+				}
+			}
+			require.NoError(t, plugin.StartContainer(context.Background(), pod, nriContainer))
+
+			container := cc.GetContainer(nriContainer.Id)
+			require.NotNil(t, container)
+			if withImage {
+				require.Zero(t, runtimeClient.getContainerCalls)
+				require.Equal(t, 1, runtimeClient.getPodLabelsCalls)
+				require.Equal(t, pod.Id, runtimeClient.podSandboxID)
+			} else {
+				require.Equal(t, 1, runtimeClient.getContainerCalls)
+				require.Zero(t, runtimeClient.getPodLabelsCalls)
+			}
+			require.Equal(t, podLabels, container.K8s.PodLabels)
+			require.Contains(t, container.K8sPodLabelsAsString(), "INCLUDES_SOURCE=user-defined")
+			require.NotContains(t, container.K8sPodLabelsAsString(), "SOURCES_INCLUDED=")
+			require.Equal(t, "/source.tar.xz", pod.Labels["INCLUDES_SOURCE"])
+			if withImage {
+				require.Equal(t, nriContainer.Image.Name, container.Runtime.ContainerImageName)
+				require.Equal(t, nriContainer.Image.Digest, container.Runtime.ContainerImageDigest)
+				require.Equal(t, nriContainer.Image.ConfigDigest, container.Runtime.ContainerImageID)
+			}
+		})
+	}
+}
+
+func TestNRIPluginPodLabelFallback(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		external bool
+		labels   map[string]string
+		err      error
+	}{
+		{name: "plugin runtime client", labels: map[string]string{"app": "demo"}},
+		{name: "collection runtime client", external: true, labels: map[string]string{"app": "demo"}},
+		{name: "no pod labels"},
+		{name: "label lookup fails", err: errors.New("pod sandbox unavailable")},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			runtimeClient := &fakeNRIRuntimeClient{podLabels: tt.labels, podLabelsErr: tt.err}
+			var options []ContainerCollectionOption
+			if tt.external {
+				options = append(options, func(cc *ContainerCollection) error {
+					cc.containerEnrichers = append(cc.containerEnrichers, func(c *Container) bool {
+						return containerRuntimeEnricher(types.RuntimeNameContainerd, runtimeClient, c, false)
+					})
+					return nil
+				})
+			}
+			cc := newNRIContainerCollection(t, options...)
+			plugin := newNRIPlugin(t, cc)
+			if tt.external {
+				plugin.runtime = nil
+			} else {
+				plugin.runtime = runtimeClient
+			}
+
+			pod := &api.PodSandbox{
+				Id: "pod", Name: "pod", Namespace: "namespace",
+				Labels: map[string]string{
+					"io.cri-containerd.kind": "",
+					"image-label":            "not-a-pod-label",
+				},
+			}
+			require.NoError(t, plugin.StartContainer(context.Background(), pod, &api.Container{
+				Id: "container", Name: "container", Pid: 123,
+				Image: &api.Image{
+					Name:   "docker.io/library/busybox:1.36",
+					Digest: "sha256:manifest",
+				},
+			}))
+
+			container := cc.GetContainer("container")
+			require.NotNil(t, container)
+			require.Equal(t, tt.labels, container.K8s.PodLabels)
+			require.NotContains(t, container.K8sPodLabelsAsString(), "image-label")
+			require.Zero(t, runtimeClient.getContainerCalls)
+			require.Equal(t, 1, runtimeClient.getPodLabelsCalls)
+			require.Equal(t, pod.Id, runtimeClient.podSandboxID)
+		})
+	}
 }
 
 func TestNRIPluginDeferredEventsDoNotBlockLifecycle(t *testing.T) {

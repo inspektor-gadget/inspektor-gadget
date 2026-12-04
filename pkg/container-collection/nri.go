@@ -470,7 +470,12 @@ func (p *nriPlugin) addContainer(pod *api.PodSandbox, container *api.Container) 
 			c.Runtime.ContainerName = name
 		}
 	}
-	c.SetPodLabels(cri.FilterPodLabels(pod.GetLabels()))
+	// When containerd exposes this marker through NRI, the sandbox labels
+	// include image labels. Get pod labels through CRI instead.
+	// Fixed by https://github.com/containerd/containerd/pull/14729.
+	if _, ok := pod.GetLabels()["io.cri-containerd.kind"]; !ok {
+		c.SetPodLabels(cri.FilterPodLabels(pod.GetLabels()))
+	}
 	if ociConfig, err := ociConfigForContainer(c); err != nil {
 		log.Warnf("NRI: getting OCI config for container %s: %s", container.GetId(), err)
 	} else {
