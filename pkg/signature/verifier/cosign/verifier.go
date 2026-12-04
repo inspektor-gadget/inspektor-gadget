@@ -18,6 +18,9 @@ import (
 	"bytes"
 	"context"
 	"crypto"
+	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/rsa"
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
@@ -75,6 +78,33 @@ func loadSigningInformation(ctx context.Context, imageDigest string, imageStore 
 	return nil, nil, nil, nil, errors.Join(errs...)
 }
 
+const (
+	minRSAKeyBits   = 2048
+	minECDSAKeyBits = 384
+)
+
+// checkKeyStrength rejects public keys considered too weak: RSA keys smaller
+// than 2048 bits, ECDSA keys on curves smaller than 384 bits (e.g. P-256) and
+// Ed25519 keys.
+func checkKeyStrength(pub crypto.PublicKey) error {
+	switch pk := pub.(type) {
+	case *rsa.PublicKey:
+		if bits := pk.N.BitLen(); bits < minRSAKeyBits {
+			return fmt.Errorf("RSA public key of %d bits is too weak, use at least RSA 3072 or ECDSA P-384", bits)
+		}
+	case *ecdsa.PublicKey:
+		if bits := pk.Curve.Params().BitSize; bits < minECDSAKeyBits {
+			return fmt.Errorf("ECDSA public key on %s is not allowed anymore, use RSA 3072 or ECDSA P-384", pk.Curve.Params().Name)
+		}
+	case ed25519.PublicKey:
+		return errors.New("public keys of type Ed25519 are not allowed anymore, use RSA 3072 or ECDSA P-384")
+	default:
+		return fmt.Errorf("unsupported public key type %T", pub)
+	}
+
+	return nil
+}
+
 func newVerifier(publicKey []byte) (signature.Verifier, error) {
 	block, _ := pem.Decode(publicKey)
 	if block == nil {
@@ -86,7 +116,11 @@ func newVerifier(publicKey []byte) (signature.Verifier, error) {
 		return nil, fmt.Errorf("parsing public key: %w", err)
 	}
 
-	verifier, err := signature.LoadVerifier(pub, crypto.SHA256)
+	if err := checkKeyStrength(pub); err != nil {
+		return nil, err
+	}
+
+	verifier, err := signature.LoadDefaultVerifier(pub)
 	if err != nil {
 		return nil, fmt.Errorf("loading verifier: %w", err)
 	}
