@@ -76,9 +76,10 @@ const (
 // All callbacks push their events to a queue processed in order by run(), so
 // that a container start is never handled before a pending Synchronize.
 // Adding a container can need calls to the runtime over CRI (PID with CRI-O <
-// 1.36, image details if NRI lacks them) and to the Kubernetes API (if the
-// pod has no labels). They run on this queue, so that the container is fully
-// enriched before its entrypoint runs, but they can delay the next events.
+// 1.36, image details if NRI lacks them, and containerd pod labels) and to the
+// Kubernetes API (if the pod has no labels). They run on this queue, so that
+// the container is fully enriched before its entrypoint runs, but they can
+// delay the next events.
 // Only the owner reference lookup, which can take up to
 // nriOwnerLookupTimeout, goes to a second queue processed by runDeferred().
 //
@@ -456,7 +457,7 @@ func (p *nriPlugin) addContainer(pod *api.PodSandbox, container *api.Container) 
 	if img := container.GetImage(); img != nil {
 		// Set by containerd >= 2.4, and by CRI-O with
 		// https://github.com/cri-o/cri-o/pull/10528. If name and digest are
-		// set, the runtime enricher below does not need a CRI call.
+		// set, the runtime enricher below does not need image metadata from CRI.
 		c.Runtime.ContainerImageName = img.GetName()
 		c.Runtime.ContainerImageDigest = img.GetDigest()
 		c.Runtime.ContainerImageID = img.GetConfigDigest()
@@ -470,7 +471,11 @@ func (p *nriPlugin) addContainer(pod *api.PodSandbox, container *api.Container) 
 			c.Runtime.ContainerName = name
 		}
 	}
-	c.SetPodLabels(cri.FilterPodLabels(pod.GetLabels()))
+	// Containerd's NRI sandbox labels include image labels. Leave pod labels
+	// unset so the runtime enricher gets the actual pod labels through CRI.
+	if runtimeName != types.RuntimeNameContainerd {
+		c.SetPodLabels(cri.FilterPodLabels(pod.GetLabels()))
+	}
 	if ociConfig, err := ociConfigForContainer(c); err != nil {
 		log.Warnf("NRI: getting OCI config for container %s: %s", container.GetId(), err)
 	} else {
