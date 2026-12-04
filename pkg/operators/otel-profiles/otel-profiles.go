@@ -444,7 +444,7 @@ func (o *otelProfilesOperatorInstance) PreStart(gadgetCtx operators.GadgetContex
 			stringTable := dic.StringTable()
 			stringTable.EnsureCapacity(len(stringSet))
 			for _, val := range stringSet.ToSlice() {
-				stringTable.Append(val)
+				stringTable.Append(strings.ToValidUTF8(val, "\uFFFD"))
 			}
 
 			functionTable := dic.FunctionTable()
@@ -469,7 +469,7 @@ func (o *otelProfilesOperatorInstance) PreStart(gadgetCtx operators.GadgetContex
 				att.SetKeyStrindex(val.keyIdx)
 				switch v := val.value.(type) {
 				case string:
-					att.Value().SetStr(v)
+					att.Value().SetStr(strings.ToValidUTF8(v, "\uFFFD"))
 				case bool:
 					att.Value().SetBool(v)
 				case int64:
