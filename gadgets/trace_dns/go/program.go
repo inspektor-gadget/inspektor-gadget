@@ -15,9 +15,10 @@
 package main
 
 import (
+	"encoding/hex"
 	"fmt"
-	"net"
-	"strings"
+	"net/netip"
+	"unsafe"
 
 	"golang.org/x/net/dns/dnsmessage"
 
@@ -111,7 +112,10 @@ func (r RCode) String() string {
 	return fmt.Sprintf("%d", r)
 }
 
-var payload []byte
+var (
+	payload      []byte
+	addressesBuf []byte
+)
 
 //go:wasmexport gadgetInit
 func gadgetInit() int32 {
@@ -248,13 +252,14 @@ func gadgetInit() int32 {
 			return
 		}
 
-		msg := dnsmessage.Message{}
-		if err := msg.Unpack(payload[dnsOff:n]); err != nil {
+		msg := message{addresses: addressesBuf[:0]}
+		if err := msg.unpack(payload[dnsOff:n]); err != nil {
 			api.Warnf("failed to unpack dns message: %s", err)
 			return
 		}
+		addressesBuf = msg.addresses
 
-		idF.SetString(data, fmt.Sprintf("%.4x", msg.ID))
+		idF.SetString(data, bytesToString(msg.id[:]))
 
 		qrRawF.SetBool(data, msg.Header.Response)
 		if msg.Header.Response {
@@ -271,36 +276,99 @@ func gadgetInit() int32 {
 
 		RecursionDesiredF.SetBool(data, msg.Header.RecursionDesired)
 
-		if len(msg.Questions) > 0 {
-			question := msg.Questions[0]
+		if msg.hasQuestion {
+			question := msg.question
 			qtypeRawF.SetUint16(data, uint16(question.Type))
 			qtypeF.SetString(data, Type(question.Type).String())
-			nameF.SetString(data, question.Name.String())
+			nameF.SetString(data, bytesToString(question.Name.Data[:question.Name.Length]))
 		}
 
-		numAnswersF.SetInt32(data, int32(len(msg.Answers)))
+		numAnswersF.SetInt32(data, msg.numAnswers)
 
-		var addresses []string
-
-		for _, answer := range msg.Answers {
-			var str string
-			switch answer.Header.Type {
-			case dnsmessage.TypeA:
-				ipv4 := answer.Body.(*dnsmessage.AResource)
-				str = net.IP(ipv4.A[:]).String()
-			case dnsmessage.TypeAAAA:
-				ipv6 := answer.Body.(*dnsmessage.AAAAResource)
-				str = net.IP(ipv6.AAAA[:]).String()
-			}
-			if str != "" {
-				addresses = append(addresses, str)
-			}
-		}
-
-		addressesF.SetString(data, strings.Join(addresses, ","))
+		addressesF.SetString(data, bytesToString(msg.addresses))
 	}, 0)
 
 	return 0
+}
+
+// message holds the fields of a DNS message that the gadget reports. Unlike
+// dnsmessage.Message.Unpack, unpack doesn't allocate: the Go runtime only
+// reclaims memory when the module yields, which a callback never does
+// (https://github.com/inspektor-gadget/inspektor-gadget/issues/5917).
+type message struct {
+	dnsmessage.Header
+	id          [4]byte
+	question    dnsmessage.Question
+	hasQuestion bool
+	numAnswers  int32
+	addresses   []byte // comma-separated A and AAAA answers
+}
+
+func (m *message) unpack(msg []byte) error {
+	var p dnsmessage.Parser
+	var err error
+	if m.Header, err = p.Start(msg); err != nil {
+		return err
+	}
+	hex.Encode(m.id[:], []byte{byte(m.ID >> 8), byte(m.ID)})
+
+	m.question, err = p.Question()
+	m.hasQuestion = err == nil
+	if err != nil && err != dnsmessage.ErrSectionDone {
+		return err
+	}
+	if err := p.SkipAllQuestions(); err != nil {
+		return err
+	}
+
+	for {
+		h, err := p.AnswerHeader()
+		if err == dnsmessage.ErrSectionDone {
+			break
+		} else if err != nil {
+			return err
+		}
+		m.numAnswers++
+
+		var addr netip.Addr
+		switch h.Type {
+		case dnsmessage.TypeA:
+			var r dnsmessage.AResource
+			r, err = p.AResource()
+			addr = netip.AddrFrom4(r.A)
+		case dnsmessage.TypeAAAA:
+			var r dnsmessage.AAAAResource
+			r, err = p.AAAAResource()
+			// Unmap to print IPv4-mapped addresses as net.IP.String() does
+			addr = netip.AddrFrom16(r.AAAA).Unmap()
+		default:
+			err = p.SkipAnswer()
+		}
+		if err != nil {
+			return err
+		}
+		if addr.IsValid() {
+			if len(m.addresses) > 0 {
+				m.addresses = append(m.addresses, ',')
+			}
+			m.addresses = addr.AppendTo(m.addresses)
+		}
+	}
+
+	// Validate the rest of the message, as Message.Unpack did
+	if err := p.SkipAllAuthorities(); err != nil {
+		return err
+	}
+	return p.SkipAllAdditionals()
+}
+
+// bytesToString returns a string sharing b's memory. It is only valid while
+// b is not modified; SetString copies it to the host.
+func bytesToString(b []byte) string {
+	if len(b) == 0 {
+		return ""
+	}
+	return unsafe.String(&b[0], len(b))
 }
 
 func main() {}
