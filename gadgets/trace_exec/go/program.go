@@ -46,12 +46,6 @@ func gadgetInit() int32 {
 		return 1
 	}
 
-	argsCount, err := ds.GetField("args_count")
-	if err != nil {
-		api.Warnf("failed to get field: %s", err)
-		return 1
-	}
-
 	payload = make([]byte, fullMaxArgsArr)
 
 	ds.Subscribe(func(source api.DataSource, data api.Data) {
@@ -71,17 +65,14 @@ func gadgetInit() int32 {
 		if argsSize > n {
 			argsSize = n
 		}
-		argsCount, _ := argsCount.Int32(data)
 
 		args := []string{}
-		count := 0
 		buf := []byte{}
 
-		for i := 0; i < int(argsSize) && count < int(argsCount); i++ {
+		for i := 0; i < int(argsSize); i++ {
 			c := payload[i]
 			if c == 0 {
 				args = append(args, string(buf))
-				count = 0
 				buf = []byte{}
 			} else {
 				buf = append(buf, c)
