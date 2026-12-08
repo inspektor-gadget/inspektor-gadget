@@ -181,7 +181,7 @@ require (
 	sigs.k8s.io/release-utils v0.11.1 // indirect
 )
 
-require github.com/NVIDIA/go-nvml v0.13.4-1
+require github.com/NVIDIA/go-nvml v0.13.5-0
 
 require (
 	github.com/containerd/containerd/v2 v2.4.3
