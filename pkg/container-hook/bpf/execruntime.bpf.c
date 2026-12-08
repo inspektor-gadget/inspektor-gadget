@@ -46,7 +46,7 @@ struct {
 //   leader are terminated, and the new program is executed in
 //   the thread group leader.
 //
-// sys_enter_execve might be called from a thread and the corresponding
+// ig_execve_e (execve entry) might be called from a thread and the corresponding
 // sys_exit_execve will be called from the thread group leader in case of
 // execve success, or from the same thread in case of execve failure.
 //
@@ -121,8 +121,17 @@ int BPF_KRETPROBE(ig_fa_pick_x, struct fanotify_event *ret)
 	return 0;
 }
 
-SEC("tracepoint/syscalls/sys_enter_execve")
-int ig_execve_e(struct syscall_trace_enter *ctx)
+// ig_execve_e records the execve arguments at syscall entry. It is a kprobe on
+// the execve syscall (ksyscall), not a tracepoint/syscalls/sys_enter_execve
+// program: on linux-7.1.y v7.1.6 and later, and on Ubuntu 7.0 kernels from
+// 7.0.0-38 that carry the same backport, perf_syscall_enter() returns before
+// running BPF programs on CPUs where the tracepoint has no perf event, and
+// cilium/ebpf opens that perf event on CPU 0 only. A sys_enter_execve program
+// then sees only the execve calls that run on CPU 0, and the container hook
+// misses most new containers. A kprobe does not depend on per-CPU perf events.
+// Like sys_enter_execve, it does not run when seccomp blocks the execve.
+SEC("ksyscall/execve")
+int BPF_KSYSCALL(ig_execve_e, const char *filename, const char *const *argv)
 {
 	u64 pid_tgid;
 	u32 tgid, pid;
@@ -132,7 +141,7 @@ int ig_execve_e(struct syscall_trace_enter *ctx)
 	u64 *pid_sum;
 
 	int ret;
-	const char **args = (const char **)(ctx->args[1]);
+	const char *const *args = argv;
 	const char *argp;
 	int i;
 
@@ -158,8 +167,7 @@ int ig_execve_e(struct syscall_trace_enter *ctx)
 	record->euid = BPF_CORE_READ(task, cred, euid.val);
 	record->args_size = 0;
 
-	ret = bpf_probe_read_user_str(record->args, ARGSIZE,
-				      (const char *)ctx->args[0]);
+	ret = bpf_probe_read_user_str(record->args, ARGSIZE, filename);
 	if (ret > 0 && ret <= ARGSIZE) {
 		record->args_size += ret;
 	} else {
@@ -194,7 +202,7 @@ SEC("tracepoint/sched/sched_process_exec")
 int ig_sched_exec(struct trace_event_raw_sched_process_exec *ctx)
 {
 	// Don't use the pid from bpf_get_current_pid_tgid() as a key: the pid
-	// might have changed since sys_enter_execve if the execve was performed by
+	// might have changed since ig_execve_e if the execve was performed by
 	// a thread. Thankfully, the old thread id is passed in ctx->old_pid.
 	u32 execs_lookup_key = ctx->old_pid;
 	bpf_map_delete_elem(&exec_args, &execs_lookup_key);
@@ -208,8 +216,8 @@ int ig_execve_x(struct syscall_trace_exit *ctx)
 	//   entry already. Deleting it again is harmless.
 	// - If the execve failed, we need to delete the entry here.
 	//   bpf_get_current_pid_tgid() returns the same pid as in
-	//   sys_enter_execve.
-	// - If the execve was blocked by seccomp, sys_enter_execve was not called.
+	//   ig_execve_e.
+	// - If the execve was blocked by seccomp, ig_execve_e was not called.
 	//   But deleting the entry that was not added is harmless.
 	// - We cannot reliably distinguish successful execve from failed execve
 	//   with ctx->ret because it can be changed by seccomp with
