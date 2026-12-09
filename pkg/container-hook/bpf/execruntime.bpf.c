@@ -130,6 +130,14 @@ int BPF_KRETPROBE(ig_fa_pick_x, struct fanotify_event *ret)
 // then sees only the execve calls that run on CPU 0, and the container hook
 // misses most new containers. A kprobe does not depend on per-CPU perf events.
 // Like sys_enter_execve, it does not run when seccomp blocks the execve.
+//
+// The regression is stable commit be94a3a77e7e, a backport of 2c2b322acdcc
+// without 57918341dd19:
+// https://git.kernel.org/stable/c/be94a3a77e7e
+// https://lore.kernel.org/all/20260816133101.83109-1-admin@ptr1337.dev/
+// https://lore.kernel.org/r/CAJr6hDSfRsU7vT3qyO-EzWLQAiFTet6VTrAJDY8F2E8Ur4dkww@mail.gmail.com
+// https://bugs.launchpad.net/ubuntu/+source/linux/+bug/2170225
+// https://bugs.launchpad.net/ubuntu/+source/linux/+bug/2175058
 SEC("ksyscall/execve")
 int BPF_KSYSCALL(ig_execve_e, const char *filename, const char *const *argv)
 {

@@ -32,11 +32,12 @@ import (
 // arguments for an execve that runs on a CPU other than 0.
 //
 // On linux-7.1.y v7.1.6 and later, and on Ubuntu 7.0 kernels from 7.0.0-38,
-// a program on the sys_enter_execve tracepoint runs only on CPUs where the tracepoint has a perf event, and
-// cilium/ebpf opens it on CPU 0 only. The container hook then missed every
-// container whose runtime ran on another CPU. The test runs the execve on the
-// highest allowed CPU other than 0, so it fails on such a kernel if
-// ig_execve_e is attached to the tracepoint again.
+// a program on the sys_enter_execve tracepoint runs only on CPUs where the
+// tracepoint has a perf event, and cilium/ebpf opens it on CPU 0 only. The
+// container hook then missed every container whose runtime ran on another
+// CPU. The test runs the execve on the highest allowed CPU other than 0, so
+// it fails on such a kernel if ig_execve_e is attached to the tracepoint
+// again.
 func TestExecveEntryRecordsOnEveryCPU(t *testing.T) {
 	utils.RequireRoot(t)
 
