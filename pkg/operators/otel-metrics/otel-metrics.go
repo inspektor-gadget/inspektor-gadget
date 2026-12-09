@@ -208,7 +208,7 @@ func (m *otelMetricsOperator) Init(globalParams *params.Params) error {
 					log.Debugf("registering go metrics for provider %q", k)
 					if err := runtime.Start(
 						runtime.WithMeterProvider(m.providers[k]),
-						runtime.WithMinimumReadMemStatsInterval(v.Interval),
+						runtime.WithMinimumRefreshInterval(v.Interval),
 					); err != nil {
 						return fmt.Errorf("starting runtime instrumentation (internal Go metrics) for provider %q: %w", k, err)
 					}
