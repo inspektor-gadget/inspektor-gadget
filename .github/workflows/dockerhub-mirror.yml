@@ -28,11 +28,14 @@ jobs:
             repo: docker.io/library
           - image: nginx:latest
             repo: docker.io/library
-          # Pinned to 3.13 (not the floating "3" tag): the OTel eBPF profiler
-          # only symbolizes CPython up to 3.14, so a newer default would break
-          # stack-symbolization tests. See maxVer in:
-          # https://github.com/open-telemetry/opentelemetry-ebpf-profiler/blob/1de801e979a36561ea1308533388dc61d1290150/interpreter/python/python.go#L796-L797
+          # Pinned versions (not the floating "3" tag): the OTel eBPF profiler
+          # only symbolizes the CPython versions it knows, so a newer default
+          # would break stack-symbolization tests. 3.15 is mirrored ahead of
+          # the profiler fork update that adds support for it. See maxVer in:
+          # https://github.com/open-telemetry/opentelemetry-ebpf-profiler/blob/ca77546666dbb3597c58c2039e02637f8953aac9/interpreter/python/python.go#L868-L869
           - image: python:3.13-slim
+            repo: docker.io/library
+          - image: python:3.15-slim
             repo: docker.io/library
           - image: registry:2
             repo: docker.io/library
