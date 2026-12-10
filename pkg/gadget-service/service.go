@@ -1,4 +1,4 @@
-// Copyright 2023-2025 The Inspektor Gadget authors
+// Copyright 2023-2026 The Inspektor Gadget authors
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -21,7 +21,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"strings"
 	"syscall"
 
 	"go.opentelemetry.io/otel/metric"
@@ -29,7 +28,6 @@ import (
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/inspektor-gadget/inspektor-gadget/internal/version"
-	"github.com/inspektor-gadget/inspektor-gadget/pkg/config"
 	"github.com/inspektor-gadget/inspektor-gadget/pkg/gadget-service/api"
 	apihelpers "github.com/inspektor-gadget/inspektor-gadget/pkg/gadget-service/api-helpers"
 	"github.com/inspektor-gadget/inspektor-gadget/pkg/gadget-service/auth"
@@ -191,30 +189,6 @@ func newUnixListener(address string, gid int) (net.Listener, error) {
 func (s *Service) Run(runConfig RunConfig, serverOptions ...grpc.ServerOption) error {
 	s.runtime = local.New()
 	defer s.runtime.Close()
-
-	// Set the global parameters for all operators using config file
-	for op, p := range s.operators {
-		for pk := range p.ParamMap() {
-			ck := config.OperatorKey + "." + op.Name() + "." + pk
-			if config.Config.IsSet(ck) {
-				var value string
-
-				v := config.Config.Get(ck)
-				switch v.(type) {
-				default:
-					value = config.Config.GetString(ck)
-				case []interface{}:
-					slice := config.Config.GetStringSlice(ck)
-					value = strings.Join(slice, ",")
-				}
-
-				err := p.Set(pk, value)
-				if err != nil {
-					return fmt.Errorf("setting operator parameter %s: %w", ck, err)
-				}
-			}
-		}
-	}
 
 	// Use defaults for now - this will become more important when we fan-out requests also to other
 	//  gRPC runtimes
