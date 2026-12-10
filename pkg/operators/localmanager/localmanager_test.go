@@ -26,7 +26,9 @@ import (
 
 	containercollection "github.com/inspektor-gadget/inspektor-gadget/pkg/container-collection"
 	"github.com/inspektor-gadget/inspektor-gadget/pkg/container-utils/testutils"
+	"github.com/inspektor-gadget/inspektor-gadget/pkg/logger"
 	"github.com/inspektor-gadget/inspektor-gadget/pkg/testing/utils"
+	"github.com/inspektor-gadget/inspektor-gadget/pkg/types"
 	"github.com/inspektor-gadget/inspektor-gadget/pkg/utils/host"
 )
 
@@ -152,4 +154,62 @@ func TestLocalManagerClose(t *testing.T) {
 	}
 
 	checkFdList(t, initialFdList, checkFdListAttempts, checkFdListInterval)
+}
+
+type fakeAttacher struct {
+	attached []*containercollection.Container
+	detached []*containercollection.Container
+}
+
+func (f *fakeAttacher) AttachContainer(c *containercollection.Container) error {
+	f.attached = append(f.attached, c)
+	return nil
+}
+
+func (f *fakeAttacher) DetachContainer(c *containercollection.Container) error {
+	f.detached = append(f.detached, c)
+	return nil
+}
+
+func TestNewLocalManagerHostFakeContainer(t *testing.T) {
+	expected := &containercollection.Container{
+		Runtime: containercollection.RuntimeMetadata{
+			BasicRuntimeMetadata: types.BasicRuntimeMetadata{
+				ContainerPID: 1,
+			},
+		},
+		Mntns: 4026531841,
+	}
+
+	var cc containercollection.ContainerCollection
+	require.NoError(t, cc.Initialize(containercollection.WithPubSub()))
+	defer cc.Close()
+
+	lm := NewLocalManager(&cc, nil)
+	require.NotNil(t, lm.fakeContainer, "NewLocalManager must initialize fakeContainer")
+	lm.fakeContainer = func() (*containercollection.Container, error) {
+		return expected, nil
+	}
+
+	p := lm.ParamDescs().ToParams()
+	require.NoError(t, p.Set(Host, "true"))
+
+	attacher := &fakeAttacher{}
+	trace := &localManagerTrace{
+		manager:            lm,
+		attachedContainers: make(map[*containercollection.Container]struct{}),
+		params:             p,
+		gadgetInstance:     attacher,
+	}
+
+	// Even without calling Init(), host=true must attach and detach a non-nil fakeContainer.
+	require.NoError(t, trace.handleGadgetInstance(logger.DefaultLogger()))
+	require.Len(t, attacher.attached, 1)
+	require.Same(t, expected, attacher.attached[0])
+
+	require.NoError(t, trace.PostGadgetRun())
+	require.NotEmpty(t, attacher.detached)
+	for _, c := range attacher.detached {
+		require.Same(t, expected, c)
+	}
 }
