@@ -139,14 +139,15 @@ func (c *CRIClient) GetContainers() ([]*runtimeclient.ContainerData, error) {
 		podSandboxesMap[podSandbox.Id] = podSandbox
 	}
 
-	ret := make([]*runtimeclient.ContainerData, len(containers))
+	ret := make([]*runtimeclient.ContainerData, 0, len(containers))
 
-	for i, container := range containers {
+	for _, container := range containers {
 		podSandbox, ok := podSandboxesMap[container.PodSandboxId]
 		if !ok {
-			return nil, fmt.Errorf("pod sandbox %q not found for container %q", container.PodSandboxId, container.Id)
+			log.Debugf("CRIClient: pod sandbox %q not found for container %q, skipping", container.PodSandboxId, container.Id)
+			continue
 		}
-		ret[i] = buildContainerData(c.Name, container, podSandbox)
+		ret = append(ret, buildContainerData(c.Name, container, podSandbox))
 	}
 
 	return ret, nil
