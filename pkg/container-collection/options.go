@@ -830,20 +830,28 @@ func WithOCIConfigEnrichment() ContainerCollectionOption {
 }
 
 // WithOCIConfigForInitialContainer enriches initial containers with the OCI config.
-// It assumes that the initial containers are already populated in the ContainerCollection
+// The OCI config is loaded per container right before enrichment in Initialize()
+// so all initial configs are not held in memory at the same time when paired
+// with WithDropOCIConfig().
 func WithOCIConfigForInitialContainer() ContainerCollectionOption {
 	return func(cc *ContainerCollection) error {
-		for _, container := range cc.initialContainers {
-			cfg, err := ociConfigForContainer(container)
-			if err != nil {
-				log.Errorf("OCIConfig enricher: failed to get OCI config for container %s: %s", container.Runtime.ContainerID, err)
-				continue
-			}
-			container.OciConfig = cfg
-		}
+		cc.ociConfigForInitialContainer = true
 		return nil
 	}
 }
+
+// WithDropOCIConfig drops Container.OciConfig after enrichment in AddContainer
+// so the OCI runtime spec JSON is not retained in memory for the container's
+// lifetime. Do not use this option if subscribers consume Container.OciConfig
+// (for example, gadgets using the "containers" datasource).
+func WithDropOCIConfig() ContainerCollectionOption {
+	return func(cc *ContainerCollection) error {
+		cc.dropOCIConfig = true
+		return nil
+	}
+}
+
+var ociConfigForContainerFunc = ociConfigForContainer
 
 func ociConfigForContainer(container *Container) (string, error) {
 	info, err := processhelpers.GetProcessInfo(int(container.ContainerPid()), 0, &procOpts{})

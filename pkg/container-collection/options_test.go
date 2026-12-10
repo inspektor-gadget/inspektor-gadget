@@ -19,6 +19,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	"github.com/inspektor-gadget/inspektor-gadget/pkg/types"
 )
 
 func TestGetExpectedOwnerReference(t *testing.T) {
@@ -273,4 +275,144 @@ func TestGetExpectedOwnerReference(t *testing.T) {
 				entry.description, i, result, entry.expectedResult)
 		}
 	}
+}
+
+func TestWithDropOCIConfig(t *testing.T) {
+	const sampleConfig = `{"annotations":{"io.kubernetes.cri.container-type":"container","io.kubernetes.cri.container-name":"app","io.kubernetes.cri.sandbox-name":"my-pod","io.kubernetes.cri.sandbox-namespace":"default","io.kubernetes.cri.sandbox-uid":"uid-1","io.kubernetes.cri.sandbox-id":"sb-1","io.kubernetes.cri.image-name":"busybox:latest"}}`
+
+	t.Run("retained by default", func(t *testing.T) {
+		var cc ContainerCollection
+		require.NoError(t, cc.Initialize(WithOCIConfigEnrichment()))
+		defer cc.Close()
+
+		cc.AddContainer(&Container{
+			Runtime: RuntimeMetadata{
+				BasicRuntimeMetadata: types.BasicRuntimeMetadata{ContainerID: "c-keep"},
+			},
+			OciConfig: sampleConfig,
+		})
+
+		got := cc.GetContainer("c-keep")
+		require.NotNil(t, got)
+		require.Equal(t, "app", got.K8s.ContainerName)
+		require.Equal(t, "my-pod", got.K8s.PodName)
+		require.Equal(t, sampleConfig, got.OciConfig)
+	})
+
+	t.Run("dropped after all enrichers run", func(t *testing.T) {
+		var sawConfigInDownstreamEnricher bool
+		var pubsubOciConfig string
+		var pubsubPodName string
+
+		var cc ContainerCollection
+		require.NoError(t, cc.Initialize(
+			WithPubSub(func(ev PubSubEvent) {
+				if ev.Type == EventTypeAddContainer {
+					pubsubOciConfig = ev.Container.OciConfig
+					pubsubPodName = ev.Container.K8s.PodName
+				}
+			}),
+			WithOCIConfigEnrichment(),
+			func(cc *ContainerCollection) error {
+				// Simulate a downstream enricher (e.g. WithKubernetesEnrichment)
+				// that also inspects container.OciConfig during AddContainer.
+				cc.containerEnrichers = append(cc.containerEnrichers, func(c *Container) bool {
+					sawConfigInDownstreamEnricher = c.OciConfig == sampleConfig
+					return true
+				})
+				return nil
+			},
+			WithDropOCIConfig(),
+			func(cc *ContainerCollection) error {
+				cc.initialContainers = append(cc.initialContainers, &Container{
+					Runtime: RuntimeMetadata{
+						BasicRuntimeMetadata: types.BasicRuntimeMetadata{ContainerID: "c-initial"},
+					},
+					OciConfig: sampleConfig,
+				})
+				return nil
+			},
+		))
+		defer cc.Close()
+
+		require.True(t, sawConfigInDownstreamEnricher, "downstream enricher must see OciConfig before it is dropped")
+
+		gotInitial := cc.GetContainer("c-initial")
+		require.NotNil(t, gotInitial)
+		require.Equal(t, "app", gotInitial.K8s.ContainerName)
+		require.Equal(t, "my-pod", gotInitial.K8s.PodName)
+		require.Equal(t, "default", gotInitial.K8s.Namespace)
+		require.Empty(t, gotInitial.OciConfig, "OciConfig must be cleared after enrichment")
+		require.Empty(t, pubsubOciConfig, "published container event must not retain OciConfig")
+		require.Equal(t, "my-pod", pubsubPodName)
+
+		// Also verify containers added after Initialize().
+		sawConfigInDownstreamEnricher = false
+		cc.AddContainer(&Container{
+			Runtime: RuntimeMetadata{
+				BasicRuntimeMetadata: types.BasicRuntimeMetadata{ContainerID: "c-live"},
+			},
+			OciConfig: sampleConfig,
+		})
+
+		require.True(t, sawConfigInDownstreamEnricher)
+		gotLive := cc.GetContainer("c-live")
+		require.NotNil(t, gotLive)
+		require.Equal(t, "app", gotLive.K8s.ContainerName)
+		require.Empty(t, gotLive.OciConfig)
+	})
+
+	t.Run("initial container lazy read and drop per container", func(t *testing.T) {
+		origLoader := ociConfigForContainerFunc
+		t.Cleanup(func() {
+			ociConfigForContainerFunc = origLoader
+		})
+
+		configs := map[string]string{
+			"c-init-1": `{"annotations":{"io.kubernetes.cri.container-type":"container","io.kubernetes.cri.container-name":"app-1","io.kubernetes.cri.sandbox-name":"pod-1","io.kubernetes.cri.sandbox-namespace":"ns-1"}}`,
+			"c-init-2": `{"annotations":{"io.kubernetes.cri.container-type":"container","io.kubernetes.cri.container-name":"app-2","io.kubernetes.cri.sandbox-name":"pod-2","io.kubernetes.cri.sandbox-namespace":"ns-2"}}`,
+		}
+
+		var cc ContainerCollection
+		var loadedOrder []string
+		var firstDroppedBeforeSecondRead bool
+		ociConfigForContainerFunc = func(c *Container) (string, error) {
+			loadedOrder = append(loadedOrder, c.Runtime.ContainerID)
+			if c.Runtime.ContainerID == "c-init-2" {
+				first := cc.GetContainer("c-init-1")
+				firstDroppedBeforeSecondRead = first != nil && first.OciConfig == ""
+			}
+			return configs[c.Runtime.ContainerID], nil
+		}
+
+		require.NoError(t, cc.Initialize(
+			WithOCIConfigEnrichment(),
+			func(cc *ContainerCollection) error {
+				// Containers added without OciConfig so Initialize() must lazily load each one.
+				cc.initialContainers = append(cc.initialContainers,
+					&Container{Runtime: RuntimeMetadata{BasicRuntimeMetadata: types.BasicRuntimeMetadata{ContainerID: "c-init-1"}}},
+					&Container{Runtime: RuntimeMetadata{BasicRuntimeMetadata: types.BasicRuntimeMetadata{ContainerID: "c-init-2"}}},
+				)
+				return nil
+			},
+			WithOCIConfigForInitialContainer(),
+			WithDropOCIConfig(),
+		))
+		defer cc.Close()
+
+		require.Equal(t, []string{"c-init-1", "c-init-2"}, loadedOrder)
+		require.True(t, firstDroppedBeforeSecondRead, "first initial container OciConfig must be dropped before second is read")
+
+		c1 := cc.GetContainer("c-init-1")
+		require.NotNil(t, c1)
+		require.Equal(t, "app-1", c1.K8s.ContainerName)
+		require.Equal(t, "pod-1", c1.K8s.PodName)
+		require.Empty(t, c1.OciConfig)
+
+		c2 := cc.GetContainer("c-init-2")
+		require.NotNil(t, c2)
+		require.Equal(t, "app-2", c2.K8s.ContainerName)
+		require.Equal(t, "pod-2", c2.K8s.PodName)
+		require.Empty(t, c2.OciConfig)
+	})
 }
