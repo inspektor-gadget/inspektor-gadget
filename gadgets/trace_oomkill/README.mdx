@@ -67,7 +67,7 @@ Running the gadget:
 
         ```bash
         $ kubectl gadget run trace_oomkill:%IG_TAG% --namespace oomkill-demo
-        K8S.NODE           K8S.NAMESPACE             K8S.PODNAME               K8S.CONTAINERNAME         MNTNS_ID      FPID          FUID          FGID          TPID          PAGES        FCOMM        TCOMM
+        K8S.NODE                       K8S.NAMESPACE                  K8S.PODNAME                    K8S.CONTAINERNAME              COMM                          PID              TID             TPID TCOMM            PAGES
         ```
 
         The gadget is waiting for the OOM killer to get triggered and kill a process in `oomkill-demo` namespace (alternatively, we could use `-A` and get out-of-memory killer events in all namespaces).
@@ -102,8 +102,8 @@ Running the gadget:
         Even if the OOM kill event is not reported by Kubernetes, the `trace_oomkill` gadget will capture it.  So, go back to *the first terminal* and see:
 
         ```bash
-        K8S.NODE           K8S.NAMESPACE             K8S.PODNAME               K8S.CONTAINERNAME         MNTNS_ID      FPID          FUID          FGID          TPID          PAGES        FCOMM        TCOMM
-        minikube-docker    oomkill-demo              oomkill-demo…dbf85d-r9tls busybox                   4026533320    728870        0             0             728870        4227071      tail         tail
+        K8S.NODE                       K8S.NAMESPACE                  K8S.PODNAME                    K8S.CONTAINERNAME              COMM                          PID              TID             TPID TCOMM            PAGES
+        ig-lab-control-plane           oomkill-demo                   oomkill-demo-5b8545d578-9rkl2  busybox                        tail                       167544           167544           167544 tail             1081343
         ```
     </TabItem>
 
@@ -112,7 +112,7 @@ Running the gadget:
 
         ```bash
         $ sudo ig run trace_oomkill:%IG_TAG% --containername test-trace-oomkill
-        RUNTIME.CONTAINERNAME               MNTNS_ID            FPID                FUID                FGID                TPID                PAGES              FCOMM              TCOMM
+        RUNTIME.CONTAINERNAME          COMM                          PID              TID             TPID TCOMM            PAGES
         ```
 
         Run a container that will be killed by the OOM killer:
@@ -122,14 +122,23 @@ Running the gadget:
         ```
 
         ```bash
-        RUNTIME.CONTAINERNAME               MNTNS_ID            FPID                FUID                FGID                TPID                PAGES              FCOMM              TCOMM
-        test-trace-oomkill                  4026532205          733494              0                   0                   733494              262144             tail               tail
+        RUNTIME.CONTAINERNAME          COMM                          PID              TID             TPID TCOMM            PAGES
+        test-trace-oomkill             tail                       179847           179847           179847 tail             262144
         ```
     </TabItem>
 </Tabs>
 
 The printed lined corresponds to the killing of the `tail` process by the OOM killer.
 Note that, in this case, the command which was killed by the OOM killer is the same which triggered it, **this is not always the case**.
+
+`PAGES` is not the memory used by the killed process. It is the size of the memory the OOM killer was
+working with (`totalpages` in the kernel's `struct oom_control`), in pages. For an OOM kill in a
+memory cgroup, that is the memory limit of the cgroup that hit its limit plus the swap that cgroup is
+allowed to use.
+In the `ig` example above, `docker run -m 512M` also allows 512M of swap by default, so
+`PAGES` is 131072 + 131072 = 262144 pages of 4KiB. In the `kubectl gadget` example, the pod's cgroup
+hit its 128Mi limit (32768 pages) first. The container cgroup had `memory.swap.max` set to 0, but the
+pod cgroup did not limit swap, so the node's swap (1048575 pages) counts too and `PAGES` is 1081343.
 
 Congratulations! You reached the end of this guide!
 You can now delete the resource we created:
