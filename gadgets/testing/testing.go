@@ -49,11 +49,17 @@ const (
 	GccImage              = "ghcr.io/inspektor-gadget/ci/gcc:latest"
 	NetworkMultitoolImage = "ghcr.io/inspektor-gadget/ci/network-multitool:latest"
 	RegistryImage         = "ghcr.io/inspektor-gadget/ci/registry:2"
-	// PythonImage is pinned to 3.13 (not the floating "3" tag) because the OTel
-	// eBPF profiler only symbolizes CPython up to 3.14. See the same pin in
-	// .github/workflows/dockerhub-mirror.yml.
-	PythonImage = "ghcr.io/inspektor-gadget/ci/python:3.13-slim"
 )
+
+// PythonImages are the CPython images used to test OTel Python stack
+// symbolization. They are pinned (not the floating "3" tag) to versions the
+// OTel eBPF profiler supports (3.6 to 3.15): 3.15 is the newest one, and 3.13
+// keeps coverage of an older interpreter layout. Keep in sync with
+// .github/workflows/dockerhub-mirror.yml.
+var PythonImages = []string{
+	"ghcr.io/inspektor-gadget/ci/python:3.13-slim",
+	"ghcr.io/inspektor-gadget/ci/python:3.15-slim",
+}
 
 func SkipK8sDistros(t testing.TB, distros ...string) {
 	t.Helper()

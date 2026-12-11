@@ -239,17 +239,17 @@ func (c *GadgetContext) Run(paramValues api.ParamValues) error {
 	// keep a copy - currently only used for custom params in SetMetadata()
 	c.paramValues = paramValues
 
+	err := c.instantiateOperators(paramValues)
+	if err != nil {
+		return fmt.Errorf("initializing and preparing operators: %w", err)
+	}
+
 	metricAttribs := attribute.NewSet(
 		attribute.KeyValue{Key: "gadget_image", Value: attribute.StringValue(c.imageName)},
 	)
 
 	udCtrRunningGadgets.Add(context.Background(), 1, metric.WithAttributeSet(metricAttribs))
 	defer udCtrRunningGadgets.Add(context.Background(), -1, metric.WithAttributeSet(metricAttribs))
-
-	err := c.instantiateOperators(paramValues)
-	if err != nil {
-		return fmt.Errorf("initializing and preparing operators: %w", err)
-	}
 
 	if err := c.preStart(); err != nil {
 		return fmt.Errorf("pre-starting operators: %w", err)

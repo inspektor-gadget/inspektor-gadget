@@ -16,13 +16,13 @@
 //
 // It uses two mechanisms to detect new containers:
 //  1. fanotify with FAN_OPEN_EXEC_PERM.
-//  2. ebpf on the sys_enter_execve tracepoint to get the execve arguments.
+//  2. ebpf on the execve syscall entry (a kprobe) to get the execve arguments.
 //
 // Using fanotify with FAN_OPEN_EXEC_PERM allows to call a callback function
 // while the container is being created. The container is paused until the
 // callback function returns.
 //
-// Using ebpf on the sys_enter_execve tracepoint allows to get the execve
+// Using ebpf on the execve syscall entry allows to get the execve
 // arguments without the need to read /proc/$pid/cmdline or /proc/$pid/comm.
 // Reading /proc/$pid/cmdline is not possible using only fanotify when the
 // tracer is not in the same pidns as the process being traced. This is the
@@ -326,6 +326,18 @@ func NewContainerNotifier(callback ContainerNotifyFunc) (*ContainerNotifier, err
 	return n, nil
 }
 
+// attachExecveEntry attaches ig_execve_e, which records the execve arguments,
+// with a kprobe on the execve syscall rather than the sys_enter_execve
+// tracepoint: see ig_execve_e in bpf/execruntime.bpf.c. link.Kprobe adds the
+// platform's syscall prefix (__x64_, __arm64_).
+func attachExecveEntry(prog *ebpf.Program) (link.Link, error) {
+	l, err := link.Kprobe("sys_execve", prog, nil)
+	if err != nil {
+		return nil, fmt.Errorf("attaching kprobe sys_execve: %w", err)
+	}
+	return l, nil
+}
+
 func (n *ContainerNotifier) installEbpf(fanotifyFd int) error {
 	symscache.PopulateKallsymsCache()
 	spec, err := loadExecruntime()
@@ -370,9 +382,9 @@ func (n *ContainerNotifier) installEbpf(fanotifyFd int) error {
 	}
 	n.links = append(n.links, l)
 
-	l, err = link.Tracepoint("syscalls", "sys_enter_execve", n.objs.IgExecveE, nil)
+	l, err = attachExecveEntry(n.objs.IgExecveE)
 	if err != nil {
-		return fmt.Errorf("attaching tracepoint: %w", err)
+		return err
 	}
 	n.links = append(n.links, l)
 

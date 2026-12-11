@@ -545,25 +545,10 @@ func (o *otelResolverInstance) startOtelEbpfProfiler(ctx context.Context) error 
 		return fmt.Errorf("attaching scheduler monitor: %w", err)
 	}
 
-	traceCh := make(chan *libpf.EbpfTrace)
-	if err := trc.StartMapMonitors(ctx, traceCh); err != nil {
+	if err := trc.StartMapMonitors(ctx); err != nil {
 		trc.Close()
 		return fmt.Errorf("starting map monitors: %w", err)
 	}
-
-	go func() {
-		// Poll the output channels
-		for {
-			select {
-			case trace := <-traceCh:
-				if trace != nil {
-					trc.HandleTrace(trace)
-				}
-			case <-ctx.Done():
-				return
-			}
-		}
-	}()
 
 	return nil
 }
