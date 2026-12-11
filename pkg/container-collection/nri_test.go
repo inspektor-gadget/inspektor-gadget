@@ -425,3 +425,80 @@ func TestNRIPluginStartContainerWaitIsBounded(t *testing.T) {
 	waitNRIPlugin(t, plugin)
 	require.NotNil(t, cc.GetContainer("late"))
 }
+
+func TestNRIPluginWithDropOCIConfigSkipsConfigRead(t *testing.T) {
+	const sampleConfig = `{"ociVersion":"1.2.0"}`
+
+	pod := &api.PodSandbox{
+		Id:        "pod-id",
+		Name:      "my-pod",
+		Namespace: "my-ns",
+		Uid:       "pod-uid",
+	}
+	nriContainer := &api.Container{
+		Id:           "nri-complete",
+		PodSandboxId: pod.Id,
+		Name:         "my-app",
+		State:        api.ContainerState_CONTAINER_RUNNING,
+		Pid:          123,
+		Image: &api.Image{
+			Name:         "busybox:latest",
+			Digest:       "sha256:digest",
+			ConfigDigest: "sha256:config",
+		},
+	}
+
+	t.Run("skips reading config.json when WithDropOCIConfig is set and metadata is complete", func(t *testing.T) {
+		origLoader := ociConfigForContainerFunc
+		t.Cleanup(func() {
+			ociConfigForContainerFunc = origLoader
+		})
+
+		readCalls := 0
+		ociConfigForContainerFunc = func(*Container) (string, error) {
+			readCalls++
+			return sampleConfig, nil
+		}
+
+		cc := newNRIContainerCollection(t, WithDropOCIConfig())
+		plugin := newNRIPlugin(t, cc)
+
+		_, err := plugin.Synchronize(context.Background(), []*api.PodSandbox{pod}, []*api.Container{nriContainer})
+		require.NoError(t, err)
+		waitNRIPlugin(t, plugin)
+
+		got := cc.GetContainer("nri-complete")
+		require.NotNil(t, got)
+		require.Equal(t, 0, readCalls, "must not read config.json from disk when WithDropOCIConfig is set and NRI metadata is complete")
+		require.Equal(t, "my-app", got.K8s.ContainerName)
+		require.Equal(t, "my-pod", got.K8s.PodName)
+		require.Equal(t, "my-ns", got.K8s.Namespace)
+		require.Equal(t, "busybox:latest", got.Runtime.ContainerImageName)
+		require.Empty(t, got.OciConfig)
+	})
+
+	t.Run("reads and retains config.json by default", func(t *testing.T) {
+		origLoader := ociConfigForContainerFunc
+		t.Cleanup(func() {
+			ociConfigForContainerFunc = origLoader
+		})
+
+		readCalls := 0
+		ociConfigForContainerFunc = func(*Container) (string, error) {
+			readCalls++
+			return sampleConfig, nil
+		}
+
+		cc := newNRIContainerCollection(t)
+		plugin := newNRIPlugin(t, cc)
+
+		_, err := plugin.Synchronize(context.Background(), []*api.PodSandbox{pod}, []*api.Container{nriContainer})
+		require.NoError(t, err)
+		waitNRIPlugin(t, plugin)
+
+		got := cc.GetContainer("nri-complete")
+		require.NotNil(t, got)
+		require.Equal(t, 1, readCalls)
+		require.Equal(t, sampleConfig, got.OciConfig)
+	})
+}
