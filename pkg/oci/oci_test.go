@@ -15,10 +15,16 @@
 package oci
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/opencontainers/go-digest"
@@ -208,6 +214,68 @@ func pushBlob(t *testing.T, ctx context.Context, store *oci.Store, mediaType str
 		}
 	}
 	return desc
+}
+
+func TestExportGadgetImagesSharedManifestDeterministic(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	src, err := oci.New(t.TempDir())
+	require.NoError(t, err)
+
+	objectPath := filepath.Join(t.TempDir(), "program.bpf.o")
+	require.NoError(t, os.WriteFile(objectPath, []byte("shared eBPF object"), 0o600))
+
+	desc, err := createImageIndex(ctx, src, &BuildGadgetImageOpts{
+		ObjectPaths: map[string]*ObjectPath{
+			ArchAmd64: {EBPF: objectPath},
+			ArchArm64: {EBPF: objectPath},
+		},
+		MetadataPath: filepath.Join(t.TempDir(), "missing.yaml"),
+		CreatedDate:  "2026-01-01T00:00:00Z",
+	})
+	require.NoError(t, err)
+
+	const image = "example.com/shared-manifest:latest"
+	require.NoError(t, src.Tag(ctx, desc, image))
+
+	exportPath := filepath.Join(t.TempDir(), "export.tar")
+	var firstSum [sha256.Size]byte
+	for i := range 20 {
+		require.NoError(t, exportGadgetImages(ctx, src, exportPath, image))
+		data, err := os.ReadFile(exportPath)
+		require.NoError(t, err)
+
+		sum := sha256.Sum256(data)
+		if i == 0 {
+			firstSum = sum
+		} else {
+			require.Equal(t, firstSum, sum, "export %d differs", i)
+		}
+
+		tr := tar.NewReader(bytes.NewReader(data))
+		var index ocispec.Index
+		for {
+			header, err := tr.Next()
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			require.NoError(t, err)
+			if header.Name == "index.json" {
+				require.NoError(t, json.NewDecoder(tr).Decode(&index))
+				break
+			}
+		}
+		require.Len(t, index.Manifests, 2)
+		for _, manifest := range index.Manifests {
+			if manifest.Digest == desc.Digest {
+				continue
+			}
+			require.NotNil(t, manifest.Platform)
+			require.Equal(t, ArchAmd64, manifest.Platform.Architecture,
+				"export must consistently retain the first platform for a shared manifest")
+		}
+	}
 }
 
 func TestSplitIGDomain(t *testing.T) {

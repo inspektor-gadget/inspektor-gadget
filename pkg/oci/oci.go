@@ -434,6 +434,10 @@ func ExportGadgetImages(ctx context.Context, dstFile string, images ...string) e
 		return fmt.Errorf("getting oci store: %w", err)
 	}
 
+	return exportGadgetImages(ctx, ociStore, dstFile, images...)
+}
+
+func exportGadgetImages(ctx context.Context, src oras.ReadOnlyGraphTarget, dstFile string, images ...string) error {
 	tmpDir, err := os.MkdirTemp("", "gadget-export-")
 	if err != nil {
 		return fmt.Errorf("creating temp dir: %w", err)
@@ -445,18 +449,23 @@ func ExportGadgetImages(ctx context.Context, dstFile string, images ...string) e
 		return fmt.Errorf("creating oci storage: %w", err)
 	}
 
+	copyOpts := oras.DefaultCopyOptions
+	// Shared manifest digests can have different platform descriptors. Copy
+	// them in order so the exported index always retains the same descriptor.
+	copyOpts.Concurrency = 1
+
 	for _, image := range images {
 		targetImage, err := normalizeImageName(image)
 		if err != nil {
 			return fmt.Errorf("normalizing image: %w", err)
 		}
-		desc, err := oras.Copy(ctx, ociStore, targetImage.String(), dstStore,
-			targetImage.String(), oras.DefaultCopyOptions)
+		desc, err := oras.Copy(ctx, src, targetImage.String(), dstStore,
+			targetImage.String(), copyOpts)
 		if err != nil {
 			return fmt.Errorf("copying image to remote repository: %w", err)
 		}
 
-		err = exporter.DefaultSignatureExporter.ExportSigningInformation(ctx, ociStore, dstStore, desc)
+		err = exporter.DefaultSignatureExporter.ExportSigningInformation(ctx, src, dstStore, desc)
 		if errors.Is(err, errdef.ErrNotFound) {
 			continue
 		}
