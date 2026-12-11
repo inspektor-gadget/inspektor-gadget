@@ -3,7 +3,7 @@ module github.com/inspektor-gadget/inspektor-gadget/tools/bench
 go 1.26.0
 
 require (
-	github.com/miekg/dns v1.1.73
+	github.com/miekg/dns v1.1.74
 	github.com/spf13/cobra v1.10.2
 	golang.org/x/time v0.16.0
 )
