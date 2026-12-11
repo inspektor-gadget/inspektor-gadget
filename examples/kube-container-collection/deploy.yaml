@@ -58,7 +58,7 @@ spec:
       labels:
         k8s-app: gadget-container-collection
     spec:
-      serviceAccount: gadget-container-collection
+      serviceAccountName: gadget-container-collection
       hostPID: false
       hostNetwork: false
       containers:
