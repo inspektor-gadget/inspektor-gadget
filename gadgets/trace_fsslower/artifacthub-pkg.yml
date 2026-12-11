@@ -1,10 +1,10 @@
 # Artifact Hub package metadata file
-version: 0.59.0
+version: 0.59.1
 name: "trace fsslower"
 category: monitoring-logging
 displayName: "trace fsslower"
-createdAt: "2026-12-07T16:33:16Z"
-digest: "2026-12-07T16:33:16Z"
+createdAt: "2026-12-11T15:42:32Z"
+digest: "2026-12-11T15:42:32Z"
 description: "Trace open, read, write and fsync operations slower than a threshold"
 logoURL: "https://inspektor-gadget.io/media/brand-icon.svg"
 license: ""
