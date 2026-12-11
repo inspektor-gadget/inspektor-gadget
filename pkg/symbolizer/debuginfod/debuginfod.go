@@ -84,7 +84,7 @@ func (d *debuginfodResolverInstance) PruneOldObjects(now time.Time, ttl time.Dur
 	buildIDRemovedCount := 0
 	buildIDSymbolRemovedCount := 0
 	for buildID, table := range d.symbolTablesFromBuildID {
-		if now.Sub(table.Timestamp) > ttl {
+		if now.Sub(table.LastUsed()) > ttl {
 			delete(d.symbolTablesFromBuildID, buildID)
 			buildIDRemovedCount++
 			buildIDSymbolRemovedCount += len(table.Symbols)
@@ -101,8 +101,11 @@ func (d *debuginfodResolverInstance) newSymbolTableFromPath(path string, buildID
 	file, err := os.Open(path)
 	if err != nil {
 		if os.IsNotExist(err) {
-			if !d.missingBuildIDs[buildIDStr] {
-				d.missingBuildIDs[buildIDStr] = true
+			d.lockSymbolTablesFromBuildID.Lock()
+			warned := d.missingBuildIDs[buildIDStr]
+			d.missingBuildIDs[buildIDStr] = true
+			d.lockSymbolTablesFromBuildID.Unlock()
+			if !warned {
 				suggestedCmd := fmt.Sprintf("DEBUGINFOD_CACHE_PATH=%s DEBUGINFOD_URLS=https://debuginfod.elfutils.org debuginfod-find debuginfo %s",
 					d.options.DebuginfodCachePath, buildIDStr)
 				log.Warnf("Debuginfo %s for %s not found in %s. Suggested remedial: %q", buildIDStr, task.Name, path, suggestedCmd)
@@ -148,7 +151,7 @@ func (d *debuginfodResolverInstance) Resolve(task symbolizer.Task, stackQueries 
 		d.lockSymbolTablesFromBuildID.RLock()
 		table, ok := d.symbolTablesFromBuildID[buildIDStr]
 		if ok {
-			table.Timestamp = time.Now()
+			table.Touch()
 			symbol := table.LookupByAddr(stackQueries[i].Offset)
 			if symbol != "" {
 				stackResponses[i].Found = true
@@ -176,7 +179,7 @@ func (d *debuginfodResolverInstance) Resolve(task symbolizer.Task, stackQueries 
 		d.symbolTablesFromBuildID[buildIDStr] = table
 		delete(d.missingBuildIDs, buildIDStr)
 
-		table.Timestamp = time.Now()
+		table.Touch()
 		symbol := table.LookupByAddr(stackQueries[i].Offset)
 		if symbol != "" {
 			stackResponses[i].Found = true
