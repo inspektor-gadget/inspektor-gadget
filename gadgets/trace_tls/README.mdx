@@ -1,0 +1,238 @@
+---
+title: trace_tls
+sidebar_position: 0
+---
+
+import Tabs from '@theme/Tabs';
+import TabItem from '@theme/TabItem';
+
+# trace_tls
+
+The trace_tls gadget reports the cryptographic configuration of TLS handshakes: what the client offered, what the server chose and, when they are visible, the server certificates. Every event is attributed to the exact process (pid, comm, container, pod) that owns the TCP socket. It is meant to evaluate the post-quantum posture of the workloads of a node: which ones negotiate a hybrid key exchange such as `X25519MLKEM768`, and which ones still depend on classical key exchange and classical certificates.
+
+The gadget does not decrypt anything and does not use uprobes, so it works for any TLS library, including statically linked ones. It captures the first bytes of each TCP stream of the traced sockets and parses the plaintext part of the handshake (ClientHello, ServerHello and, for TLS 1.2, the Certificate message).
+
+## Requirements
+
+- Minimum Kernel Version:
+  - x86_64: Linux 5.11 (the gadget attaches to `tcp_recvmsg_locked`)
+  - arm64: Linux 6.0 (fexit trampolines are not available on arm64 before 6.0)
+- BTF
+- cgroup v2
+
+## Getting started
+
+Running the gadget:
+
+<Tabs groupId="env">
+    <TabItem value="kubectl-gadget" label="kubectl gadget">
+        ```bash
+        $ kubectl gadget run ghcr.io/inspektor-gadget/gadget/trace_tls:%IG_TAG% [flags]
+        ```
+    </TabItem>
+
+    <TabItem value="ig" label="ig">
+        ```bash
+        $ sudo ig run ghcr.io/inspektor-gadget/gadget/trace_tls:%IG_TAG% [flags]
+        ```
+    </TabItem>
+
+</Tabs>
+
+## Flags
+
+### `--max-bytes-per-flow`
+
+Maximum number of bytes captured per socket and direction (at most 65536, larger values are clamped)
+
+Default value: "32768"
+
+### `--flow-timeout`
+
+Report an incomplete handshake after this time without new data
+
+Default value: "10s"
+
+### `--include-raw-certificates`
+
+Include the DER encoding of the certificates in the certificates field
+
+Default value: "true"
+
+## Guide
+
+Start the gadget, then open TLS connections from any container. The following example uses an
+OpenSSL 3.5 client, which offers the `X25519MLKEM768` hybrid key exchange by default:
+
+<Tabs groupId="env">
+    <TabItem value="kubectl-gadget" label="kubectl gadget">
+        ```bash
+        $ kubectl gadget run ghcr.io/inspektor-gadget/gadget/trace_tls:%IG_TAG% -n default -o json
+        ```
+
+        In another terminal:
+
+        ```bash
+        $ kubectl run openssl-client --rm -it --restart=Never --image=alpine/openssl:3.5.4 --command -- \
+            sh -c 'openssl s_client -connect example.com:443 -servername example.com </dev/null'
+        ```
+    </TabItem>
+
+    <TabItem value="ig" label="ig">
+        ```bash
+        $ sudo ig run ghcr.io/inspektor-gadget/gadget/trace_tls:%IG_TAG% -o json
+        ```
+
+        In another terminal:
+
+        ```bash
+        $ docker run --rm --entrypoint sh alpine/openssl:3.5.4 \
+            -c 'openssl s_client -connect example.com:443 -servername example.com </dev/null'
+        ```
+    </TabItem>
+</Tabs>
+
+Sample (abridged) event for a TLS 1.3 connection:
+
+```json
+{
+  "runtime": {
+    "runtimeName": "docker",
+    "containerName": "openssl-client"
+  },
+  "pid": 12345,
+  "comm": "openssl",
+  "role": "client",
+  "client_addr": "172.17.0.3",
+  "client_port": 41234,
+  "server_addr": "93.184.216.34",
+  "server_port": 443,
+  "sni": "example.com",
+  "alpn": "",
+  "client_legacy_version": "TLS 1.2",
+  "client_supported_versions": "TLS 1.3,TLS 1.2",
+  "client_supported_groups": "X25519MLKEM768,x25519,secp256r1,x448,secp384r1,secp521r1,ffdhe2048,ffdhe3072",
+  "client_key_share_groups": "X25519MLKEM768,x25519",
+  "version": "TLS 1.3",
+  "cipher_suite": "TLS_AES_256_GCM_SHA384",
+  "key_exchange_group": "X25519MLKEM768",
+  "pq_key_exchange": true,
+  "hello_retry_request": false,
+  "resumed": false,
+  "cert_visibility": "encrypted_tls13",
+  "certificates": "[]",
+  "complete": true,
+  "incomplete_reason": ""
+}
+```
+
+### Output fields
+
+All list fields are comma-separated IANA names in wire order. GREASE values are dropped, and
+codepoints without a known name are written as `0x%04x` (for example `0x11ec`).
+
+| Field | Description |
+|-------|-------------|
+| `timestamp_raw` | Boot time of the first captured chunk of the handshake (hidden by default) |
+| `netns_id`, `mntns_id` | Network and mount namespace ids of the socket (hidden by default); the mount namespace id is used to enrich the event with container and Kubernetes metadata |
+| `pid`, `tid`, `uid`, `gid`, `comm` | Process that owns the socket |
+| `client_addr`, `client_port` | Endpoint of the TLS client |
+| `server_addr`, `server_port` | Endpoint of the TLS server |
+| `role` | Side of the connection the observed socket plays: `client` or `server` |
+| `sni` | Server name requested in the ClientHello |
+| `alpn` | ALPN protocols offered in the ClientHello |
+| `client_legacy_version` | `legacy_version` field of the ClientHello |
+| `client_supported_versions` | Versions offered in the `supported_versions` extension |
+| `client_cipher_suites` | Cipher suites offered by the client |
+| `client_supported_groups` | Key exchange groups offered by the client |
+| `client_key_share_groups` | Groups for which the client sent a key share |
+| `client_signature_algorithms` | Signature algorithms offered by the client |
+| `client_signature_algorithms_cert` | Signature algorithms the client accepts in certificates |
+| `ech_present` | Whether the ClientHello carries an Encrypted Client Hello |
+| `version` | Negotiated TLS version |
+| `cipher_suite` | Negotiated cipher suite |
+| `key_exchange_group` | Negotiated key exchange group |
+| `hello_retry_request` | Whether the server sent a HelloRetryRequest |
+| `hrr_requested_group` | Group requested by the HelloRetryRequest |
+| `resumed` | Whether the session was resumed |
+| `cert_visibility` | Whether the server certificates were visible, see below |
+| `certificates` | Server certificate chain as a JSON array string, leaf first |
+| `leaf_pubkey_alg` | Public key algorithm of the leaf certificate |
+| `leaf_key_size` | Key size of the leaf certificate in bits: the modulus size for RSA, the curve size for elliptic curve keys (256 for P-256 and Ed25519, 448 for Ed448) |
+| `leaf_sig_alg` | Signature algorithm of the leaf certificate |
+| `pq_key_exchange` | Whether the negotiated key exchange group is post-quantum (hybrid) |
+| `complete` | Whether the handshake was fully observed |
+| `incomplete_reason` | Why the handshake was not fully observed, see below |
+
+The `client_*` fields come from the first ClientHello of the connection, before any
+HelloRetryRequest, that is, from the client's default offer. When the server asks for another
+group with a HelloRetryRequest, the `hello_retry_request` and `hrr_requested_group` fields
+report it and `key_exchange_group` reports the group finally negotiated.
+
+#### `certificates`
+
+A JSON array string, leaf first, empty (`[]`) when no certificate was visible. Each element
+has the following keys:
+
+| Key | Description |
+|-----|-------------|
+| `subject`, `issuer`, `serial` | Subject, issuer and serial number of the certificate |
+| `not_before`, `not_after` | Validity period, RFC 3339 UTC |
+| `public_key_algorithm` | Public key algorithm |
+| `key_size` | Key size in bits: the modulus size for RSA, the curve size for elliptic curve keys (omitted when unknown) |
+| `curve` | Elliptic curve name (omitted when not applicable) |
+| `signature_algorithm` | Signature algorithm of the certificate |
+| `sha256` | SHA-256 fingerprint of the certificate, lowercase hex |
+| `der` | Base64 DER encoding of the certificate; omitted when `--include-raw-certificates=false` |
+
+#### `cert_visibility`
+
+- `plaintext`: the server certificates were sent in the clear (TLS 1.2 and earlier) and are reported.
+- `encrypted_tls13`: the connection is TLS 1.3, where the certificates are encrypted and can't be seen.
+- `not_sent_resumed`: the session was resumed, so the server did not send certificates.
+- `not_observed`: the certificates were not observed, for example because the handshake was not fully captured.
+
+#### `incomplete_reason`
+
+Empty when `complete` is true. Otherwise one of:
+
+- `chunks_lost`: captured data was lost before it could be parsed (ring buffer pressure).
+- `cap_reached`: the `--max-bytes-per-flow` limit was reached before the handshake finished.
+- `alert_received`: a peer sent a plaintext alert before the handshake result was seen, typically
+  because it rejected the handshake.
+- `server_hello_not_seen`: the ClientHello was seen but not the ServerHello.
+- `client_hello_not_seen`: the ServerHello was seen but not the ClientHello.
+- `handshake_incomplete`: the stream ended (or the connection closed) in the middle of the handshake.
+- `parse_error`: the data is not a valid TLS handshake.
+- `timeout`: no new data arrived for `--flow-timeout`.
+- `gadget_stopped`: the gadget was stopped while the handshake was in flight.
+- `evicted`: the handshake was dropped to make room for newer ones (at most 8192 handshakes, and
+  4 MiB of buffered handshake data, are tracked at the same time).
+
+## Limitations
+
+- TLS 1.3 certificates are encrypted, so they are not visible. Events of TLS 1.3 connections have
+  `cert_visibility` set to `encrypted_tls13` and the certificate fields empty. Certificates are
+  reported for TLS 1.2 and earlier only.
+- Only connections established after the gadget starts are seen. Sockets that already existed are
+  not hooked.
+- Linux 5.11 or newer is required on x86_64, and Linux 6.0 or newer on arm64 (above Inspektor
+  Gadget's usual baseline), together with BTF and cgroup v2.
+- QUIC, DTLS and STARTTLS are not covered. Data moved with `splice` or `sendfile` is not observed.
+- A ClientHello carried in a TCP Fast Open SYN is not captured.
+- TLS 1.3 0-RTT early data stops the capture: the client sends application data records right
+  after the ClientHello, before the ServerHello arrives, so the event reports
+  `incomplete_reason=server_hello_not_seen`.
+- `--max-bytes-per-flow` is clamped to 65536 bytes.
+- When both ends of a connection are traced (for example two containers on the same node), two
+  events are emitted, one with `role=client` and one with `role=server`.
+- Endpoints are flat fields (`client_addr`, `client_port`, `server_addr`, `server_port`). There is
+  no Kubernetes enrichment of the remote side; only the process that owns the socket is enriched.
+- The WASM part of the gadget has no clock: timeouts advance only when new data chunks arrive. A
+  stalled handshake on an idle node is therefore reported late, or when the gadget stops.
+- A TLS 1.2 ticket resumption where the client sends an empty session ID is not detectable as
+  resumed.
+- At most 8192 in-flight handshakes, buffering at most 4 MiB of handshake data together, are
+  tracked. Older ones are evicted and reported with `incomplete_reason=evicted`.
+- A socket filtered out by container filters is not captured later, even if the filter would
+  match afterwards.
