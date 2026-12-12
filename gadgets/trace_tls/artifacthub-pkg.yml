@@ -1,0 +1,29 @@
+# Artifact Hub package metadata file
+version: 0.59.0
+name: "trace tls"
+category: monitoring-logging
+displayName: "trace tls"
+createdAt: "2026-12-07T16:33:16Z"
+digest: "2026-12-07T16:33:16Z"
+description: "Trace TLS handshakes and report their cryptographic configuration. This gadget requires Linux Kernel Version 5.11+ on x86_64 and 6.0+ on arm64, BTF and cgroup v2"
+logoURL: "https://inspektor-gadget.io/media/brand-icon.svg"
+license: ""
+homeURL: "https://inspektor-gadget.io/docs/latest/gadgets/trace_tls"
+containersImages:
+    - name: gadget
+      image: "ghcr.io/inspektor-gadget/gadget/trace_tls:latest"
+      platforms:
+        - linux/amd64
+        - linux/arm64
+keywords:
+    - gadget
+links:
+    - name: source
+      url: "https://github.com/inspektor-gadget/inspektor-gadget/tree/main/gadgets/trace_tls"
+install: |
+    # Run
+    ```bash
+    sudo ig run ghcr.io/inspektor-gadget/gadget/trace_tls:latest
+    ```
+provider:
+    name: Inspektor Gadget

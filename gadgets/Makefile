@@ -149,6 +149,7 @@ GADGETS ?= \
 	trace_tcp \
 	trace_tcpdrop \
 	trace_tcpretrans \
+	trace_tls \
 	top_blockio \
 	top_cpu_throttle \
 	top_file \
