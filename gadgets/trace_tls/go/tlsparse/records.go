@@ -51,10 +51,21 @@ func (r *RecordReader) Write(p []byte) {
 	r.raw = append(r.raw, p...)
 }
 
-// Buffered returns the number of bytes held by the reader: stream bytes not
-// parsed yet and handshake payload not returned as messages yet.
+// Buffered returns the number of bytes the reader's buffers hold on to: their
+// capacity rather than their length, since append grows them ahead of the
+// data and the whole backing array stays allocated.
 func (r *RecordReader) Buffered() int {
-	return len(r.raw) + len(r.hs)
+	return cap(r.raw) + cap(r.hs)
+}
+
+// consume drops the first n bytes of b. The rest is moved to the front, so
+// that cap(b) is the size of the backing array (see Buffered); an empty buffer
+// is released.
+func consume(b []byte, n int) []byte {
+	if n >= len(b) {
+		return nil
+	}
+	return b[:copy(b, b[n:])]
 }
 
 // SetEncryptedAfterCCS declares that the connection is TLS 1.2 or older, where every record
@@ -76,7 +87,7 @@ func (r *RecordReader) Next() (HandshakeMsg, bool, error) {
 			n := int(r.hs[1])<<16 | int(r.hs[2])<<8 | int(r.hs[3])
 			if len(r.hs) >= 4+n {
 				msg := HandshakeMsg{Type: r.hs[0], Body: append([]byte(nil), r.hs[4:4+n]...)}
-				r.hs = r.hs[4+n:]
+				r.hs = consume(r.hs, 4+n)
 				return msg, true, nil
 			}
 		}
@@ -118,6 +129,6 @@ func (r *RecordReader) Next() (HandshakeMsg, bool, error) {
 				r.SawAlert = true
 			}
 		}
-		r.raw = r.raw[5+n:]
+		r.raw = consume(r.raw, 5+n)
 	}
 }
