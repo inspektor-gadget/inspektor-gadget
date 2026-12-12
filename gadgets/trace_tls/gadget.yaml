@@ -1,0 +1,50 @@
+name: trace tls
+description: Trace TLS handshakes and report their cryptographic configuration
+homepageURL: https://inspektor-gadget.io/
+documentationURL: https://www.inspektor-gadget.io/docs/latest/gadgets/trace_tls
+sourceURL: https://github.com/inspektor-gadget/inspektor-gadget/tree/main/gadgets/trace_tls
+datasources:
+  chunks:
+    fields:
+      socket_id:
+        annotations:
+          description: Socket cookie identifying the TCP socket
+      offset:
+        annotations:
+          description: Stream offset of the first data byte in this direction
+      len:
+        annotations:
+          description: Number of valid bytes in data
+      direction:
+        annotations:
+          description: 0 for bytes sent by the socket, 1 for bytes received
+      role:
+        annotations:
+          description: 0 if the socket is the TLS client, 1 if it is the server
+      flags:
+        annotations:
+          description: 1 final marker, 2 chunks were lost before this one, 4 byte cap reached
+      family:
+        annotations:
+          description: Address family of the socket (AF_INET or AF_INET6)
+      data:
+        annotations:
+          description: Captured stream bytes
+          columns.hidden: true
+params:
+  ebpf:
+    max_bytes:
+      key: max-bytes-per-flow
+      defaultValue: "32768"
+      description: Maximum number of bytes captured per socket and direction
+  wasm:
+    include-raw-certificates:
+      key: include-raw-certificates
+      defaultValue: "true"
+      typeHint: bool
+      description: Include the DER encoding of the certificates in the certificates field
+    flow-timeout:
+      key: flow-timeout
+      defaultValue: "10s"
+      typeHint: duration
+      description: Report an incomplete handshake after this time without new data
