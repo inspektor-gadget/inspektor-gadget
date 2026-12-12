@@ -126,7 +126,7 @@ func tcpPair() (client, server net.Conn, err error) {
 	return client, r.c, nil
 }
 
-func testCert(t *testing.T) tls.Certificate {
+func testCert(t testing.TB) tls.Certificate {
 	t.Helper()
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
@@ -149,7 +149,7 @@ func testCert(t *testing.T) tls.Certificate {
 }
 
 // defaultConfigs returns client/server configs that trust each other.
-func defaultConfigs(t *testing.T) (cc, sc *tls.Config) {
+func defaultConfigs(t testing.TB) (cc, sc *tls.Config) {
 	t.Helper()
 	cert := testCert(t)
 	return &tls.Config{ServerName: "example.test", InsecureSkipVerify: true},
