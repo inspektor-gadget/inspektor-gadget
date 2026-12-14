@@ -20,7 +20,6 @@ import (
 	"os"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/inspektor-gadget/inspektor-gadget/pkg/utils/safeelf"
 )
@@ -33,9 +32,9 @@ const (
 )
 
 // LookupByAddr returns the symbol name for the given address.
-func (e *SymbolTable) LookupByAddr(address uint64) string {
+func (t *SymbolTable) LookupByAddr(address uint64) string {
 	// Similar to a trivial binary search, but each symbol is a range.
-	n, found := slices.BinarySearchFunc(e.Symbols, address, func(a *Symbol, b uint64) int {
+	n, found := slices.BinarySearchFunc(t.Symbols, address, func(a *Symbol, b uint64) int {
 		if a.Value <= b && a.Value+a.Size > b {
 			return 0
 		}
@@ -48,7 +47,7 @@ func (e *SymbolTable) LookupByAddr(address uint64) string {
 		return 0
 	})
 	if found {
-		return e.Symbols[n].Name
+		return t.Symbols[n].Name
 	}
 	return ""
 }
@@ -111,11 +110,12 @@ func NewSymbolTableFromFile(file *os.File) (*SymbolTable, error) {
 		}
 	}
 
-	return &SymbolTable{
+	table := &SymbolTable{
 		Symbols:              symbols,
 		IsPIE:                elfFile.Type == elf.ET_DYN,
 		ElfBaseAddr:          elfBaseAddr,
-		Timestamp:            time.Now(),
 		RuntimeBaseAddrCache: make(map[BaseAddrCacheKey]uint64),
-	}, nil
+	}
+	table.Touch()
+	return table, nil
 }
