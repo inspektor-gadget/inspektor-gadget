@@ -221,18 +221,6 @@ func (s *Service) RunGadget(runGadget api.GadgetManager_RunGadgetServer) error {
 				}
 			}()
 
-			go func() {
-				// Message pump to handle slow readers
-				for {
-					select {
-					case ev := <-outputBuffer:
-						runGadget.Send(ev)
-					case <-done:
-						return
-					}
-				}
-			}()
-
 			seq := uint32(0)
 			var seqLock sync.Mutex
 
@@ -288,6 +276,18 @@ func (s *Service) RunGadget(runGadget api.GadgetManager_RunGadgetServer) error {
 				s.logger.Warnf("sending gadgetInfo: %v", err)
 			}
 			s.logger.Debugf("sent gadget info")
+
+			// Start the message pump after gadget info to avoid concurrent sends on the stream.
+			go func() {
+				for {
+					select {
+					case ev := <-outputBuffer:
+						runGadget.Send(ev)
+					case <-done:
+						return
+					}
+				}
+			}()
 
 			return nil
 		}),
