@@ -30,6 +30,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/anypb"
 
@@ -40,13 +41,18 @@ import (
 type fakeContainerdServer struct {
 	containersapi.UnimplementedContainersServer
 
-	containers map[string]*containersapi.Container
-	images     map[string]*imagesapi.Image
-	pids       map[string]uint32
+	containers  map[string]*containersapi.Container
+	images      map[string]*imagesapi.Image
+	pids        map[string]uint32
+	tasksList   []*tasktypes.Process
+	taskListErr error
 
 	containerListCalls atomic.Int32
 	containerGetCalls  atomic.Int32
 	imageGetCalls      atomic.Int32
+	taskListCalls      atomic.Int32
+	taskGetCalls       atomic.Int32
+	lastTaskListNS     atomic.Value
 }
 
 func (f *fakeContainerdServer) List(_ context.Context, _ *containersapi.ListContainersRequest) (*containersapi.ListContainersResponse, error) {
@@ -87,18 +93,44 @@ type fakeTasksServer struct {
 }
 
 func (f *fakeTasksServer) Get(_ context.Context, req *tasksapi.GetRequest) (*tasksapi.GetResponse, error) {
+	f.parent.taskGetCalls.Add(1)
 	pid, ok := f.parent.pids[req.ContainerID]
 	if !ok {
 		return nil, status.Errorf(codes.NotFound, "task %q not found", req.ContainerID)
 	}
 	return &tasksapi.GetResponse{
 		Process: &tasktypes.Process{
-			ContainerID: req.ContainerID,
-			ID:          req.ContainerID,
-			Pid:         pid,
-			Status:      tasktypes.Status_RUNNING,
+			ID:     req.ContainerID,
+			Pid:    pid,
+			Status: tasktypes.Status_RUNNING,
 		},
 	}, nil
+}
+
+func (f *fakeTasksServer) List(ctx context.Context, _ *tasksapi.ListTasksRequest) (*tasksapi.ListTasksResponse, error) {
+	f.parent.taskListCalls.Add(1)
+	if md, ok := metadata.FromIncomingContext(ctx); ok {
+		if ns := md.Get("containerd-namespace"); len(ns) > 0 {
+			f.parent.lastTaskListNS.Store(ns[0])
+		}
+	}
+	if f.parent.taskListErr != nil {
+		return nil, f.parent.taskListErr
+	}
+	if f.parent.tasksList != nil {
+		return &tasksapi.ListTasksResponse{Tasks: f.parent.tasksList}, nil
+	}
+	// Mirror containerd's plugins/services/tasks/local.go getProcessState:
+	// Process.ID holds the container ID and Process.ContainerID is empty.
+	tasks := make([]*tasktypes.Process, 0, len(f.parent.pids))
+	for id, pid := range f.parent.pids {
+		tasks = append(tasks, &tasktypes.Process{
+			ID:     id,
+			Pid:    pid,
+			Status: tasktypes.Status_RUNNING,
+		})
+	}
+	return &tasksapi.ListTasksResponse{Tasks: tasks}, nil
 }
 
 func startFakeContainerd(t *testing.T, fake *fakeContainerdServer) *ContainerdClient {
@@ -203,6 +235,10 @@ func TestGetContainersAvoidsRedundantGetRPCs(t *testing.T) {
 	// Must only call Containers.List once and never re-fetch via Containers.Get.
 	require.Equal(t, int32(1), fake.containerListCalls.Load())
 	require.Equal(t, int32(0), fake.containerGetCalls.Load())
+	// Must batch task lookup in a single Tasks.List RPC with zero Tasks.Get RPCs.
+	require.Equal(t, int32(1), fake.taskListCalls.Load())
+	require.Equal(t, int32(0), fake.taskGetCalls.Load())
+	require.Equal(t, runtimeclient.K8sContainerdNamespace, fake.lastTaskListNS.Load())
 	// Both non-sandbox containers share the same image, so Images.Get is cached.
 	require.Equal(t, int32(1), fake.imageGetCalls.Load())
 
@@ -254,4 +290,84 @@ func TestGetContainerDetailsSingleGetRPC(t *testing.T) {
 	require.Equal(t, 5678, details2.Pid)
 	require.Empty(t, details2.CgroupsPath)
 	require.Equal(t, int32(2), fake.containerGetCalls.Load())
+	// GetContainerDetails still uses per-container Tasks.Get (2 calls per container), not Tasks.List.
+	require.Equal(t, int32(0), fake.taskListCalls.Load())
+	require.Equal(t, int32(4), fake.taskGetCalls.Load())
+}
+
+func TestGetContainersBatchTaskStates(t *testing.T) {
+	const sharedImage = "docker.io/library/busybox:latest"
+	const sharedDigest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+	fake := &fakeContainerdServer{
+		containers: map[string]*containersapi.Container{
+			"c-running": {ID: "c-running", Image: sharedImage},
+			"c-created": {ID: "c-created", Image: sharedImage},
+			"c-stopped": {ID: "c-stopped", Image: sharedImage},
+			"c-paused":  {ID: "c-paused", Image: sharedImage},
+			"c-notask":  {ID: "c-notask", Image: sharedImage},
+			"c-cidonly": {ID: "c-cidonly", Image: sharedImage},
+		},
+		images: map[string]*imagesapi.Image{
+			sharedImage: {
+				Name:   sharedImage,
+				Target: &apitypes.Descriptor{Digest: sharedDigest},
+			},
+		},
+		tasksList: []*tasktypes.Process{
+			{ID: "c-running", Pid: 101, Status: tasktypes.Status_RUNNING},
+			{ID: "c-created", Pid: 102, Status: tasktypes.Status_CREATED},
+			{ID: "c-stopped", Pid: 103, Status: tasktypes.Status_STOPPED},
+			{ID: "c-paused", Pid: 104, Status: tasktypes.Status_PAUSED},
+			{ContainerID: "c-cidonly", Pid: 105, Status: tasktypes.Status_RUNNING},
+		},
+	}
+	client := startFakeContainerd(t, fake)
+
+	got, err := client.GetContainers()
+	require.NoError(t, err)
+	require.Len(t, got, 6)
+	require.Equal(t, int32(1), fake.taskListCalls.Load())
+	require.Equal(t, int32(0), fake.taskGetCalls.Load())
+
+	stateByID := make(map[string]string, len(got))
+	for _, c := range got {
+		stateByID[c.Runtime.ContainerID] = c.Runtime.State
+	}
+	require.Equal(t, map[string]string{
+		"c-running": runtimeclient.StateRunning,
+		"c-created": runtimeclient.StateCreated,
+		"c-stopped": runtimeclient.StateExited,
+		"c-paused":  runtimeclient.StateUnknown,
+		"c-notask":  runtimeclient.StateCreated,
+		"c-cidonly": runtimeclient.StateRunning,
+	}, stateByID)
+}
+
+func TestGetContainersEmptySkipsTaskList(t *testing.T) {
+	fake := &fakeContainerdServer{
+		containers: map[string]*containersapi.Container{},
+	}
+	client := startFakeContainerd(t, fake)
+
+	got, err := client.GetContainers()
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	require.Empty(t, got)
+	require.Equal(t, int32(1), fake.containerListCalls.Load())
+	require.Equal(t, int32(0), fake.taskListCalls.Load())
+	require.Equal(t, int32(0), fake.taskGetCalls.Load())
+}
+
+func TestGetContainersTaskListError(t *testing.T) {
+	fake := newTestFakeServer()
+	fake.taskListErr = status.Error(codes.Unavailable, "containerd unavailable")
+	client := startFakeContainerd(t, fake)
+
+	got, err := client.GetContainers()
+	require.Error(t, err)
+	require.Nil(t, got)
+	require.Contains(t, err.Error(), "listing tasks")
+	require.Equal(t, int32(1), fake.taskListCalls.Load())
+	require.Equal(t, int32(0), fake.taskGetCalls.Load())
 }
