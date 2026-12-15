@@ -20,6 +20,8 @@ import (
 	"fmt"
 	"time"
 
+	tasksapi "github.com/containerd/containerd/api/services/tasks/v1"
+	tasktypes "github.com/containerd/containerd/api/types/task"
 	containerd "github.com/containerd/containerd/v2/client"
 	"github.com/containerd/containerd/v2/core/containers"
 	"github.com/containerd/containerd/v2/pkg/namespaces"
@@ -113,6 +115,15 @@ func (c *ContainerdClient) GetContainers() ([]*runtimeclient.ContainerData, erro
 	}
 
 	ret := make([]*runtimeclient.ContainerData, 0, len(containersList))
+	if len(containersList) == 0 {
+		return ret, nil
+	}
+
+	tasksByID, err := c.listContainerTasks()
+	if err != nil {
+		return nil, fmt.Errorf("listing tasks: %w", err)
+	}
+
 	imageCache := make(map[string]imageMetadata)
 	for i, container := range containersList {
 		// Drop reference to the full container record (which includes the ~1 MB
@@ -130,13 +141,19 @@ func (c *ContainerdClient) GetContainers() ([]*runtimeclient.ContainerData, erro
 			continue
 		}
 
-		task, err := c.getContainerTask(container)
-		if err != nil {
-			log.Debugf("getting containerTask for container %q: %s", info.ID, err)
-			continue
+		task, ok := tasksByID[info.ID]
+		if !ok {
+			// According to nerdctl, if there is no task, we can assume the
+			// container was just created but it is not running yet:
+			// https://github.com/containerd/nerdctl/blob/b0a75d880ef9e6d1f1a8752804c9087ee2d02f73/pkg/formatter/formatter.go#L48-L55
+			task = containerTask{
+				status: runtimeclient.StateCreated,
+				pid:    0,
+			}
+			log.Debugf("No task for %q. Assuming it is in %q status", info.ID, task.status)
 		}
 
-		containerData, err := c.buildContainerData(info, task, imageCache)
+		containerData, err := c.buildContainerData(info, &task, imageCache)
 		if err != nil {
 			log.Debugf("creating containerData for container %q: %s", info.ID, err)
 			continue
@@ -267,6 +284,36 @@ type containerTask struct {
 	pid    uint32
 }
 
+// listContainerTasks fetches all tasks in the current containerd namespace in
+// a single Tasks.List RPC and indexes them by container ID.
+func (c *ContainerdClient) listContainerTasks() (map[string]containerTask, error) {
+	resp, err := c.client.TaskService().List(c.ctx, &tasksapi.ListTasksRequest{})
+	if err != nil {
+		return nil, err
+	}
+
+	tasksByID := make(map[string]containerTask, len(resp.GetTasks()))
+	for _, t := range resp.GetTasks() {
+		// containerd's Tasks.List populates Process.ID (see getProcessState in
+		// containerd's plugins/services/tasks/local.go) and leaves ContainerID
+		// empty; fall back to ContainerID when ID is unset.
+		id := t.GetID()
+		if id == "" {
+			id = t.GetContainerID()
+		}
+		if id == "" {
+			continue
+		}
+
+		tasksByID[id] = containerTask{
+			status: taskStatusToRuntimeClientState(t.GetStatus()),
+			pid:    t.GetPid(),
+		}
+	}
+
+	return tasksByID, nil
+}
+
 // getContainerTask returns the containerTask information for a given container.
 // If the container is not running yet, it returns a containerTask with status
 // StateCreated and pid 0.
@@ -317,6 +364,19 @@ func processStatusStateToRuntimeClientState(status containerd.ProcessStatus) str
 	case containerd.Running:
 		return runtimeclient.StateRunning
 	case containerd.Stopped:
+		return runtimeclient.StateExited
+	default:
+		return runtimeclient.StateUnknown
+	}
+}
+
+func taskStatusToRuntimeClientState(status tasktypes.Status) string {
+	switch status {
+	case tasktypes.Status_CREATED:
+		return runtimeclient.StateCreated
+	case tasktypes.Status_RUNNING:
+		return runtimeclient.StateRunning
+	case tasktypes.Status_STOPPED:
 		return runtimeclient.StateExited
 	default:
 		return runtimeclient.StateUnknown
