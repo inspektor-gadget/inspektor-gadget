@@ -39,8 +39,16 @@ func (tf *TextColumnsFormatter[T]) buildFixedString(s string, length int, ellips
 
 	// Escape the string to avoid the terminal to interpret escape sequence when
 	// printing and remove first and last character as they are quotes added by
-	// strconv.Quote().
-	s = strconv.Quote(s)
+	// strconv.QuoteToGraphic().
+	// QuoteToGraphic() is used instead of Quote() to print Unicode spaces like
+	// U+00A0 as-is, as trace_exec uses it to separate ARGS. The only runes it
+	// does not escape while Quote() does are those in strconv's isGraphic list,
+	// which are all space separators (category Zs). Control and format
+	// characters like \x1b, \u200b, \u202e and \u2028 are still escaped:
+	// https://cs.opensource.google/go/go/+/refs/tags/go1.26.10:src/strconv/quote.go;l=148
+	// https://cs.opensource.google/go/go/+/refs/tags/go1.26.10:src/strconv/isprint.go;l=735
+	// https://cs.opensource.google/go/go/+/refs/tags/go1.26.10:src/strconv/makeisprint.go;l=150
+	s = strconv.QuoteToGraphic(s)
 	s = s[1 : len(s)-1]
 	if !tf.options.ShouldTruncate {
 		return s
