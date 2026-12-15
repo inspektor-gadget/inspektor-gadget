@@ -11,6 +11,10 @@ updates:
       timezone: "Europe/Paris"
     commit-message:
       prefix: "ci:"
+    groups:
+      codeql:
+        patterns:
+          - "github/codeql-action/*"
   # Update root go dependencies
   - package-ecosystem: "gomod"
     directories:
