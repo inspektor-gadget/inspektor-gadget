@@ -902,7 +902,8 @@ type TracerCollection interface {
 
 // WithTracerCollection enables the interation between the TracerCollection and ContainerCollection
 // packages. When this option is used:
-// - A cache mechanism to keep containers after they are removed is enabled.
+// - A cache mechanism to keep containers after they are removed is enabled. Cached containers
+// keep their net namespace, but not their mount namespace (see Container.releaseMntNs()).
 // - The tracer collection TracerMapsUpdater() receives notifications from containers created /
 // removed.
 func WithTracerCollection(tc TracerCollection) ContainerCollectionOption {
