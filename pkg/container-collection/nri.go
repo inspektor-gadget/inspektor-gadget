@@ -471,10 +471,16 @@ func (p *nriPlugin) addContainer(pod *api.PodSandbox, container *api.Container) 
 		}
 	}
 	c.SetPodLabels(cri.FilterPodLabels(pod.GetLabels()))
-	if ociConfig, err := ociConfigForContainer(c); err != nil {
-		log.Warnf("NRI: getting OCI config for container %s: %s", container.GetId(), err)
-	} else {
-		c.OciConfig = ociConfig
+	if !p.cc.dropOCIConfig ||
+		c.K8s.ContainerName == "" ||
+		c.K8s.PodName == "" ||
+		c.K8s.Namespace == "" ||
+		c.Runtime.ContainerImageName == "" {
+		if ociConfig, err := ociConfigForContainerFunc(c); err != nil {
+			log.Warnf("NRI: getting OCI config for container %s: %s", container.GetId(), err)
+		} else {
+			c.OciConfig = ociConfig
+		}
 	}
 	p.mu.Lock()
 	runtimeClient := p.runtime
