@@ -15,13 +15,22 @@
 package cri_test
 
 import (
+	"context"
+	"errors"
+	"net"
+	"os"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc"
+	runtime "k8s.io/cri-api/pkg/apis/runtime/v1"
 
 	"github.com/inspektor-gadget/inspektor-gadget/pkg/container-utils/cri"
 	runtimeclient "github.com/inspektor-gadget/inspektor-gadget/pkg/container-utils/runtime-client"
+	"github.com/inspektor-gadget/inspektor-gadget/pkg/types"
 )
 
 func TestParseExtraInfo(t *testing.T) {
@@ -196,4 +205,140 @@ func TestParseExtraInfo(t *testing.T) {
 		require.Equal(t, entry.expected, containerDetailsData, "%q: event doesn't match:\n%s", entry.description,
 			cmp.Diff(entry.expected, containerDetailsData))
 	}
+}
+
+type fakeRuntimeServiceServer struct {
+	runtime.UnimplementedRuntimeServiceServer
+	containers     []*runtime.Container
+	sandboxes      []*runtime.PodSandbox
+	listContErr    error
+	listSandboxErr error
+}
+
+func (f *fakeRuntimeServiceServer) ListContainers(context.Context, *runtime.ListContainersRequest) (*runtime.ListContainersResponse, error) {
+	if f.listContErr != nil {
+		return nil, f.listContErr
+	}
+	return &runtime.ListContainersResponse{Containers: f.containers}, nil
+}
+
+func (f *fakeRuntimeServiceServer) ListPodSandbox(context.Context, *runtime.ListPodSandboxRequest) (*runtime.ListPodSandboxResponse, error) {
+	if f.listSandboxErr != nil {
+		return nil, f.listSandboxErr
+	}
+	return &runtime.ListPodSandboxResponse{Items: f.sandboxes}, nil
+}
+
+func startFakeCRIServer(t *testing.T, srv runtime.RuntimeServiceServer) *cri.CRIClient {
+	t.Helper()
+
+	tmpDir, err := os.MkdirTemp("", "ig-cri-*")
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_ = os.RemoveAll(tmpDir)
+	})
+
+	sockPath := filepath.Join(tmpDir, "cri.sock")
+	lis, err := net.Listen("unix", sockPath)
+	require.NoError(t, err)
+
+	grpcSrv := grpc.NewServer()
+	runtime.RegisterRuntimeServiceServer(grpcSrv, srv)
+	go func() {
+		_ = grpcSrv.Serve(lis)
+	}()
+	t.Cleanup(func() {
+		grpcSrv.Stop()
+		lis.Close()
+	})
+
+	client, err := cri.NewCRIClient(types.RuntimeNameContainerd, sockPath, 2*time.Second)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		require.NoError(t, client.Close())
+	})
+	return client
+}
+
+func TestGetContainersSkipsMissingSandbox(t *testing.T) {
+	srv := &fakeRuntimeServiceServer{
+		containers: []*runtime.Container{
+			{
+				Id:           "container-valid-1",
+				PodSandboxId: "sandbox-1",
+				State:        runtime.ContainerState_CONTAINER_RUNNING,
+				Metadata:     &runtime.ContainerMetadata{Name: "app-1"},
+				Image:        &runtime.ImageSpec{Image: "busybox:latest"},
+				ImageRef:     "busybox@sha256:1111",
+				Labels: map[string]string{
+					runtimeclient.ContainerLabelK8sContainerName: "app-1",
+					runtimeclient.ContainerLabelK8sPodName:       "pod-1",
+					runtimeclient.ContainerLabelK8sPodNamespace:  "ns-1",
+					runtimeclient.ContainerLabelK8sPodUID:        "uid-1",
+				},
+			},
+			{
+				// Simulates a pod deleted between ListContainers and ListPodSandbox.
+				Id:           "container-orphaned",
+				PodSandboxId: "sandbox-deleted",
+				State:        runtime.ContainerState_CONTAINER_RUNNING,
+				Metadata:     &runtime.ContainerMetadata{Name: "ephemeral"},
+			},
+			{
+				Id:           "container-valid-2",
+				PodSandboxId: "sandbox-2",
+				State:        runtime.ContainerState_CONTAINER_RUNNING,
+				Metadata:     &runtime.ContainerMetadata{Name: "app-2"},
+				Image:        &runtime.ImageSpec{Image: "nginx:latest"},
+				ImageRef:     "nginx@sha256:2222",
+				Labels: map[string]string{
+					runtimeclient.ContainerLabelK8sContainerName: "app-2",
+					runtimeclient.ContainerLabelK8sPodName:       "pod-2",
+					runtimeclient.ContainerLabelK8sPodNamespace:  "ns-2",
+					runtimeclient.ContainerLabelK8sPodUID:        "uid-2",
+				},
+			},
+		},
+		sandboxes: []*runtime.PodSandbox{
+			{
+				Id:     "sandbox-1",
+				Labels: map[string]string{"app": "one", "io.cri-containerd.kind": "sandbox"},
+			},
+			{
+				Id:     "sandbox-2",
+				Labels: map[string]string{"app": "two"},
+			},
+		},
+	}
+
+	client := startFakeCRIServer(t, srv)
+	got, err := client.GetContainers()
+	require.NoError(t, err)
+	require.Len(t, got, 2)
+
+	require.Equal(t, "container-valid-1", got[0].Runtime.ContainerID)
+	require.Equal(t, "pod-1", got[0].K8s.PodName)
+	require.Equal(t, map[string]string{"app": "one"}, got[0].K8s.PodLabels)
+
+	require.Equal(t, "container-valid-2", got[1].Runtime.ContainerID)
+	require.Equal(t, "pod-2", got[1].K8s.PodName)
+	require.Equal(t, map[string]string{"app": "two"}, got[1].K8s.PodLabels)
+}
+
+func TestGetContainersReturnsListErrors(t *testing.T) {
+	t.Run("ListContainers error", func(t *testing.T) {
+		client := startFakeCRIServer(t, &fakeRuntimeServiceServer{
+			listContErr: errors.New("boom containers"),
+		})
+		_, err := client.GetContainers()
+		require.Error(t, err)
+	})
+
+	t.Run("ListPodSandbox error", func(t *testing.T) {
+		client := startFakeCRIServer(t, &fakeRuntimeServiceServer{
+			listSandboxErr: errors.New("boom sandboxes"),
+		})
+		_, err := client.GetContainers()
+		require.Error(t, err)
+	})
 }
