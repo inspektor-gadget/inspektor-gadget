@@ -52,6 +52,7 @@ func (f *fakeCrio) RunPodSandbox(_ context.Context, r *cri.RunPodSandboxRequest)
 
 func (f *fakeCrio) CreateContainer(_ context.Context, r *cri.CreateContainerRequest) (*cri.CreateContainerResponse, error) {
 	assert.Equal(f.t, "pod", r.PodSandboxId)
+	assert.Equal(f.t, "example.org/test:v1", r.Config.Image.UserSpecifiedImage)
 	assert.Equal(f.t, []string{"/bin/sh", "-c", "echo ok"}, r.Config.Command)
 	assert.Equal(f.t, r.SandboxConfig.Metadata.Uid, r.Config.Labels["io.kubernetes.pod.uid"])
 	f.calls <- "create"

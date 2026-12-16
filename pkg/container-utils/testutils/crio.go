@@ -90,7 +90,9 @@ func (c *CrioContainer) start(t *testing.T) error {
 	ctx, cancel := context.WithTimeout(c.options.ctx, 2*time.Minute)
 	defer cancel()
 	client := cri.NewRuntimeServiceClient(c.conn)
-	image := &cri.ImageSpec{Image: getFullImage(c.options)}
+	ref := getFullImage(c.options)
+	// CRI-O uses the original reference for signature verification at creation.
+	image := &cri.ImageSpec{Image: ref, UserSpecifiedImage: ref}
 	ns := c.options.namespace
 	if ns == "" {
 		ns = "default"
