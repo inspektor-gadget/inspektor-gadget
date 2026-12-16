@@ -81,6 +81,8 @@ func NewContainer(runtime types.RuntimeName, name, cmd string, options ...Option
 	switch runtime {
 	case types.RuntimeNameDocker:
 		return NewDockerContainer(name, cmd, options...), nil
+	case types.RuntimeNameCrio:
+		return NewCrioContainer(name, cmd, options...), nil
 	case types.RuntimeNameContainerd:
 		return NewContainerdContainer(name, cmd, options...), nil
 	default:
