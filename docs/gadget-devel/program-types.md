@@ -60,12 +60,25 @@ The section name must use `iter/<iter_type>`. ig supports the following `<iter_t
 - `ksym`
 - `task`
 - `task_file`
+- `task_vma`
 - `tcp`
 - `udp`
 - `bpf_map_elem`
 
 `tcp` and `udp` iterators are invoked in different network namespaces matching
 the filter configuration when running the gadget.
+
+`task`, `task_file`, and `task_vma` iterators run in the host PID namespace
+so they can enumerate processes across the node, including when ig runs
+inside a container. `task_vma` iterates over processes' virtual memory areas.
+`iter/task_vma` requires Linux 5.12 or later, and `iter/task_file` requires
+Linux 5.8 or later. These iterators cannot attach on older kernels.
+
+Inspektor Gadget reads the entire iterator output into memory before copying
+the records into a packet array. A `task_vma` gadget that emits one record
+per virtual memory area can therefore use substantial memory per snapshot,
+especially with large records (for example, records with a 4 KiB path buffer)
+or on nodes with many mappings.
 
 `bpf_map_elem` iterators run over the entries of a BPF map (any map type) and
 are non-destructive — entries remain in the map after iteration. Because the
