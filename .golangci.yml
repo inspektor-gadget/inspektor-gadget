@@ -1,6 +1,6 @@
 version: "2"
 run:
-  go: 1.26.10
+  go: 1.26.12
   build-tags:
     - docs
 linters:
