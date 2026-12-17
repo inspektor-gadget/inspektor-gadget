@@ -42,6 +42,10 @@ const (
 	// columns formatter allocates strings as long as the widest column, so
 	// this must be bounded.
 	MaxColumnWidth = 4096
+
+	// MaxColumnPrecision is the maximum precision of float columns. It is
+	// given to strconv.FormatFloat(), which allocates accordingly.
+	MaxColumnPrecision = 64
 )
 
 type subField struct {
@@ -257,6 +261,9 @@ func (ci *Column[T]) parseTagInfo(tagInfo []string) error {
 			}
 			if w < -1 {
 				return fmt.Errorf("negative precision value %q for field %q", params[1], ci.Name)
+			}
+			if w > MaxColumnPrecision {
+				return fmt.Errorf("precision %d for field %q exceeds maximum %d", w, ci.Name, MaxColumnPrecision)
 			}
 			ci.Precision = w
 		case "width":
