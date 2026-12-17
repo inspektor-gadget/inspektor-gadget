@@ -1005,6 +1005,17 @@ jobs:
             --annotation index:org.opencontainers.image.title="$IMAGE_TITLE"
 
           image_digest=$(docker buildx imagetools inspect --format '{{json .Manifest.Digest}}' "$IMAGE_REF" | jq -r)
+          # The tag may have changed since the index was created: check the
+          # index only references the images built by this workflow.
+          children=$(docker buildx imagetools inspect --raw "${CONTAINER_REPO}@${image_digest}" | jq -r '.manifests[].digest' | sort -u)
+          allowed=$(for digest in "$DIGEST_AMD64"; do
+            echo "$digest"
+            docker buildx imagetools inspect --raw "${CONTAINER_REPO}@${digest}" | jq -r '.manifests[]?.digest'
+          done | sort -u)
+          if [ -z "$children" ] || [ -n "$(comm -23 <(echo "$children") <(echo "$allowed"))" ]; then
+            echo "index ${CONTAINER_REPO}@${image_digest} references unexpected manifests" >&2
+            exit 1
+          fi
           echo "image-digest=${image_digest}" >> $GITHUB_OUTPUT
       - name: Sign the manifest list
         if: needs.check-secrets.outputs.cosign == 'true'
@@ -1190,7 +1201,18 @@ jobs:
               "${CONTAINER_REPO}@${DIGEST_AMD64}" \
               "${CONTAINER_REPO}@${DIGEST_ARM64}"
 
-          image_digest=$(docker buildx imagetools inspect --format '{{json .Manifest.Digest}}' $IMAGE_REF | jq -r)
+          image_digest=$(docker buildx imagetools inspect --format '{{json .Manifest.Digest}}' "$IMAGE_REF" | jq -r)
+          # The tag may have changed since the index was created: check the
+          # index only references the images built by this workflow.
+          children=$(docker buildx imagetools inspect --raw "${CONTAINER_REPO}@${image_digest}" | jq -r '.manifests[].digest' | sort -u)
+          allowed=$(for digest in "$DIGEST_AMD64" "$DIGEST_ARM64"; do
+            echo "$digest"
+            docker buildx imagetools inspect --raw "${CONTAINER_REPO}@${digest}" | jq -r '.manifests[]?.digest'
+          done | sort -u)
+          if [ -z "$children" ] || [ -n "$(comm -23 <(echo "$children") <(echo "$allowed"))" ]; then
+            echo "index ${CONTAINER_REPO}@${image_digest} references unexpected manifests" >&2
+            exit 1
+          fi
           echo "image-digest=${image_digest}" >> $GITHUB_OUTPUT
       - name: Sign the manifest list
         if: needs.check-secrets.outputs.cosign == 'true'
@@ -1257,6 +1279,17 @@ jobs:
             --annotation index:org.opencontainers.image.title="$IMAGE_TITLE"
 
           image_digest=$(docker buildx imagetools inspect --format '{{json .Manifest.Digest}}' "$IMAGE_REF" | jq -r)
+          # The tag may have changed since the index was created: check the
+          # index only references the images built by this workflow.
+          children=$(docker buildx imagetools inspect --raw "${CONTAINER_REPO}@${image_digest}" | jq -r '.manifests[].digest' | sort -u)
+          allowed=$(for digest in "$DIGEST_AMD64" "$DIGEST_ARM64"; do
+            echo "$digest"
+            docker buildx imagetools inspect --raw "${CONTAINER_REPO}@${digest}" | jq -r '.manifests[]?.digest'
+          done | sort -u)
+          if [ -z "$children" ] || [ -n "$(comm -23 <(echo "$children") <(echo "$allowed"))" ]; then
+            echo "index ${CONTAINER_REPO}@${image_digest} references unexpected manifests" >&2
+            exit 1
+          fi
           echo "image-digest=${image_digest}" >> $GITHUB_OUTPUT
       - name: Sign the manifest list
         if: needs.check-secrets.outputs.cosign == 'true'
