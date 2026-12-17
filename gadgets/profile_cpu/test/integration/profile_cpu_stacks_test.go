@@ -100,11 +100,19 @@ func TestProfileCpuOtelStacks(t *testing.T) {
 	utils.InitTest(t)
 	gadgettesting.RequireInitPidNs(t)
 
+	for _, image := range gadgettesting.PythonImages {
+		tag := image[strings.LastIndex(image, ":")+1:]
+		t.Run(tag, func(t *testing.T) {
+			testProfileCpuOtelStacks(t, image, strings.ReplaceAll(tag, ".", "-"))
+		})
+	}
+}
+
+func testProfileCpuOtelStacks(t *testing.T, containerImage, suffix string) {
 	containerFactory, err := containers.NewContainerFactory(utils.Runtime)
 	require.NoError(t, err, "new container factory")
 
-	containerName := "test-profile-cpu-otel-stacks"
-	containerImage := gadgettesting.PythonImage
+	containerName := "test-profile-cpu-otel-stacks-" + suffix
 
 	var ns string
 	containerOpts := []containers.ContainerOption{
@@ -115,7 +123,7 @@ func TestProfileCpuOtelStacks(t *testing.T) {
 	}
 
 	if utils.CurrentTestComponent == utils.KubectlGadgetTestComponent {
-		ns = utils.GenerateTestNamespaceName(t, "test-profile-cpu-otel-stacks")
+		ns = utils.GenerateTestNamespaceName(t, "test-profile-cpu-otel-stacks-"+suffix)
 		containerOpts = append(containerOpts, containers.WithContainerNamespace(ns))
 	}
 

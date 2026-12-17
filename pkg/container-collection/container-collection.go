@@ -97,6 +97,15 @@ type ContainerCollection struct {
 	// kubeconfigPath is the path to the kubeconfig file, or empty for in-cluster config.
 	// Some options like WithPodInformer will use it.
 	kubeconfigPath string
+
+	// ociConfigForInitialContainer loads config.json per initial container
+	// right before enrichment in Initialize().
+	ociConfigForInitialContainer bool
+
+	// dropOCIConfig clears container.OciConfig after all enrichers run in
+	// AddContainer so the OCI spec JSON is not retained in memory for the
+	// container's lifetime.
+	dropOCIConfig bool
 }
 
 // ContainerCollectionOption are options to pass to
@@ -130,8 +139,17 @@ func (cc *ContainerCollection) Initialize(options ...ContainerCollectionOption) 
 	// Consume initial containers that might have been fetched by
 	// functional options. This is done after all functional options have
 	// been called, so that cc.containerEnrichers is fully set up.
-	for _, container := range cc.initialContainers {
+	for i, container := range cc.initialContainers {
+		if cc.ociConfigForInitialContainer && container.OciConfig == "" {
+			cfg, err := ociConfigForContainerFunc(container)
+			if err != nil {
+				log.Errorf("OCIConfig enricher: failed to get OCI config for container %s: %s", container.Runtime.ContainerID, err)
+			} else {
+				container.OciConfig = cfg
+			}
+		}
 		cc.AddContainer(container)
+		cc.initialContainers[i] = nil
 	}
 	cc.initialContainers = nil
 
@@ -238,6 +256,10 @@ func (cc *ContainerCollection) AddContainer(container *Container) {
 			container.close()
 			return
 		}
+	}
+
+	if cc.dropOCIConfig {
+		container.OciConfig = ""
 	}
 
 	stored, loaded := cc.containers.LoadOrStore(container.Runtime.ContainerID, container)

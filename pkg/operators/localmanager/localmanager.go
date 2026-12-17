@@ -79,7 +79,30 @@ type localManager struct {
 	tracerCollection    *tracercollection.TracerCollection
 	externalCollections bool
 
-	fakeContainer *containercollection.Container
+	fakeContainer func() (*containercollection.Container, error)
+}
+
+func newFakeContainer() (*containercollection.Container, error) {
+	pidOne := uint32(1)
+	mntns, err := containerutils.GetMntNs(int(pidOne))
+	if err != nil {
+		return nil, fmt.Errorf("getting mount namespace ID for host PID %d: %w", pidOne, err)
+	}
+
+	// We need this fake container for gadget which rely only on the Attacher
+	// concept:
+	// * Network gadget will get the netns corresponding to PID 1 on their
+	//   own.
+	// * Others, like traceloop or advise seccomp-profile, need the mount
+	//   namespace ID to be set.
+	return &containercollection.Container{
+		Runtime: containercollection.RuntimeMetadata{
+			BasicRuntimeMetadata: types.BasicRuntimeMetadata{
+				ContainerPID: pidOne,
+			},
+		},
+		Mntns: mntns,
+	}, nil
 }
 
 // NewLocalManager creates a new LocalManager operator skipping the Init() method.
@@ -90,6 +113,7 @@ func NewLocalManager(containerCollection *containercollection.ContainerCollectio
 		containerCollection: containerCollection,
 		tracerCollection:    tracerCollection,
 		externalCollections: true,
+		fakeContainer:       sync.OnceValues(newFakeContainer),
 	}
 }
 
@@ -241,25 +265,11 @@ func (l *localManager) Init(operatorParams *params.Params) error {
 		rc = append(rc, r)
 	}
 
-	pidOne := uint32(1)
-	mntns, err := containerutils.GetMntNs(int(pidOne))
-	if err != nil {
-		return fmt.Errorf("getting mount namespace ID for host PID %d: %w", pidOne, err)
+	if l.fakeContainer == nil {
+		l.fakeContainer = sync.OnceValues(newFakeContainer)
 	}
-
-	// We need this fake container for gadget which rely only on the Attacher
-	// concept:
-	// * Network gadget will get the netns corresponding to PID 1 on their
-	//   own.
-	// * Others, like traceloop or advise seccomp-profile, need the mount
-	//   namespace ID to bet set.
-	l.fakeContainer = &containercollection.Container{
-		Runtime: containercollection.RuntimeMetadata{
-			BasicRuntimeMetadata: types.BasicRuntimeMetadata{
-				ContainerPID: pidOne,
-			},
-		},
-		Mntns: mntns,
+	if _, err := l.fakeContainer(); err != nil {
+		return err
 	}
 
 	kubeconfig := operatorParams.Get(KubeconfigPath).AsString()
@@ -515,7 +525,11 @@ func (l *localManagerTrace) handleGadgetInstance(log logger.Logger) error {
 		}
 
 		if host {
-			containers = append(containers, l.manager.fakeContainer)
+			fakeContainer, err := l.manager.fakeContainer()
+			if err != nil {
+				return err
+			}
+			containers = append(containers, fakeContainer)
 		}
 
 		for _, container := range containers {
@@ -531,20 +545,13 @@ func (l *localManagerTrace) PostGadgetRun() error {
 		l.manager.tracerCollection.RemoveTracer(l.tracerID)
 	}
 	if l.subscriptionKey != "" {
-		host := l.params.Get(Host).AsBool()
-
 		log.Debugf("calling Unsubscribe()")
 		l.manager.containerCollection.Unsubscribe(l.subscriptionKey)
-
-		if l.attacher != nil {
-			// emit detach for all remaining containers
-			for container := range l.attachedContainers {
-				l.attacher.DetachContainer(container)
-			}
-
-			if host {
-				l.attacher.DetachContainer(l.manager.fakeContainer)
-			}
+	}
+	if l.attacher != nil {
+		// emit detach for all remaining containers (including fakeContainer when host=true)
+		for container := range l.attachedContainers {
+			l.attacher.DetachContainer(container)
 		}
 	}
 	return nil
@@ -717,7 +724,11 @@ func (l *localManagerTraceWrapper) Start(gadgetCtx operators.GadgetContext) erro
 
 	extraContainers := []*containercollection.Container{}
 	if host {
-		extraContainers = append(extraContainers, l.manager.fakeContainer)
+		fakeContainer, err := l.manager.fakeContainer()
+		if err != nil {
+			return err
+		}
+		extraContainers = append(extraContainers, fakeContainer)
 	}
 
 	return l.containersPublisher.PublishContainers(false, extraContainers, containerSelector)
@@ -762,9 +773,15 @@ func isDefaultContainerRuntimeConfig(runtimes []*containerutilsTypes.RuntimeConf
 	return true
 }
 
+func newLocalManager() *localManager {
+	return &localManager{
+		fakeContainer: sync.OnceValues(newFakeContainer),
+	}
+}
+
 func init() {
-	lm := &localManager{}
+	lm := newLocalManager()
 	operators.RegisterDataOperator(lm)
 }
 
-var LocalManagerOperator = &localManager{}
+var LocalManagerOperator = newLocalManager()

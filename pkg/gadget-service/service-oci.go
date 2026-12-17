@@ -52,12 +52,17 @@ func (s *Service) GetOperatorMap() map[operators.DataOperator]*params.Params {
 	return s.operators
 }
 
-func (s *Service) GetGadgetInfo(ctx context.Context, req *api.GetGadgetInfoRequest) (*api.GetGadgetInfoResponse, error) {
+// recordImageMetric increments ctr using the image name as attribute. It must
+// only be called after the image has been admitted, as image names are
+// caller-controlled and every distinct value is retained by the metrics SDK.
+func (s *Service) recordImageMetric(ctr metric.Int64Counter, imageName string) {
 	metricAttribs := attribute.NewSet(
-		attribute.KeyValue{Key: "gadget_image", Value: attribute.StringValue(req.ImageName)},
+		attribute.KeyValue{Key: "gadget_image", Value: attribute.StringValue(imageName)},
 	)
-	defer s.ctrGetGadgetInfo.Add(context.Background(), 1, metric.WithAttributeSet(metricAttribs))
+	ctr.Add(context.Background(), 1, metric.WithAttributeSet(metricAttribs))
+}
 
+func (s *Service) GetGadgetInfo(ctx context.Context, req *api.GetGadgetInfoRequest) (*api.GetGadgetInfoResponse, error) {
 	if req.Version != api.VersionGadgetInfo {
 		return nil, fmt.Errorf("expected version to be %d, got %d", api.VersionGadgetInfo, req.Version)
 	}
@@ -88,6 +93,7 @@ func (s *Service) GetGadgetInfo(ctx context.Context, req *api.GetGadgetInfoReque
 		if err != nil {
 			return nil, err
 		}
+		s.recordImageMetric(s.ctrGetGadgetInfo, req.ImageName)
 		return &api.GetGadgetInfoResponse{GadgetInfo: gadgetInfo}, nil
 	}
 
@@ -111,6 +117,7 @@ func (s *Service) GetGadgetInfo(ctx context.Context, req *api.GetGadgetInfoReque
 	if err != nil {
 		return nil, fmt.Errorf("getting gadget info: %w", err)
 	}
+	s.recordImageMetric(s.ctrGetGadgetInfo, req.ImageName)
 	return &api.GetGadgetInfoResponse{GadgetInfo: gi}, nil
 }
 
@@ -144,11 +151,6 @@ func (s *Service) RunGadget(runGadget api.GadgetManager_RunGadgetServer) error {
 	if ociRequest == nil {
 		return fmt.Errorf("expected first control message to be gadget run request")
 	}
-
-	metricAttribs := attribute.NewSet(
-		attribute.KeyValue{Key: "gadget_image", Value: attribute.StringValue(ociRequest.ImageName)},
-	)
-	defer s.ctrRunGadget.Add(context.Background(), 1, metric.WithAttributeSet(metricAttribs))
 
 	p, ok := peer.FromContext(runGadget.Context())
 	if ok && p.AuthInfo != nil {
@@ -196,6 +198,8 @@ func (s *Service) RunGadget(runGadget api.GadgetManager_RunGadgetServer) error {
 		simple.WithPriority(50000),
 		simple.OnInit(func(gadgetCtx operators.GadgetContext) error {
 			log := gadgetCtx.Logger()
+
+			s.recordImageMetric(s.ctrRunGadget, ociRequest.ImageName)
 
 			go func() {
 				// Receive control messages

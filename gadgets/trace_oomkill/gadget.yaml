@@ -14,5 +14,6 @@ datasources:
           template: comm
       pages:
         annotations:
+          description: Memory available to the OOM killer, in pages (memory limit plus allowed swap for a memory cgroup OOM)
           columns.width: 8
           columns.alignment: right
