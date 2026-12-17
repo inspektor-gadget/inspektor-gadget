@@ -1,4 +1,4 @@
-// Copyright 2023-2024 The Inspektor Gadget authors
+// Copyright 2023-2026 The Inspektor Gadget authors
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -21,7 +21,6 @@ import (
 	"os/user"
 	"path/filepath"
 	"strconv"
-	"strings"
 
 	log "github.com/sirupsen/logrus"
 	"github.com/spf13/cobra"
@@ -135,6 +134,13 @@ func newDaemonCommand(runtime runtime.Runtime) *cobra.Command {
 			log.Warnf("reading config: %v", err)
 		}
 
+		// Apply config to operator flags not set by the user (flag > env > config > default)
+		for op, p := range service.GetOperatorMap() {
+			if err := common.SetFlagsForParams(cmd, p, config.OperatorKey+"."+op.Name()); err != nil {
+				return fmt.Errorf("applying config for operator %s: %w", op.Name(), err)
+			}
+		}
+
 		tlsOptionsSet := 0
 		for _, tlsOption := range []string{serverKey, serverCert, clientCA} {
 			if len(tlsOption) != 0 {
@@ -174,7 +180,7 @@ All these options should be set at the same time to enable TLS connection`,
 			options = append(options, grpc.Creds(credentials.NewTLS(tlsConfig)))
 
 			log.Debugf("TLS is enabled using %v, %v and %v", serverKey, serverCert, clientCA)
-		} else if !strings.HasPrefix(socketPath, "unix") {
+		} else if socketType != "unix" {
 			if useInsecureTLS {
 				log.Warnf("no TLS configuration provided, communication between daemon and CLI will not be encrypted")
 			} else {

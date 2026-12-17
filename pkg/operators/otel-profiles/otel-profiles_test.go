@@ -281,15 +281,19 @@ func testSampleAttributeNames(t *testing.T, sanitize bool) {
 		labelName string
 		kind      api.Kind
 		value     any
+		want      any // expected exported value, if different from value
 	}{
-		{"k8s.namespace", "k8s_namespace", api.Kind_String, "ray-training"},
-		{"k8s.podName", "k8s_podName", api.Kind_String, "gpu-worker"},
-		{"proc.comm", "proc_comm", api.Kind_CString, "python"},
-		{"runtime.container.name", "runtime_container_name", api.Kind_String, "worker"},
-		{"already_normalized", "already_normalized", api.Kind_String, "unchanged"},
-		{"proc.pid", "proc_pid", api.Kind_Int64, int64(42)},
-		{"custom.enabled", "custom_enabled", api.Kind_Bool, true},
-		{"custom.ratio", "custom_ratio", api.Kind_Float64, 1.5},
+		{"k8s.namespace", "k8s_namespace", api.Kind_String, "ray-training", nil},
+		{"k8s.podName", "k8s_podName", api.Kind_String, "gpu-worker", nil},
+		{"proc.comm", "proc_comm", api.Kind_CString, "python", nil},
+		{"runtime.container.name", "runtime_container_name", api.Kind_String, "worker", nil},
+		{"already_normalized", "already_normalized", api.Kind_String, "unchanged", nil},
+		{"proc.pid", "proc_pid", api.Kind_Int64, int64(42), nil},
+		{"custom.enabled", "custom_enabled", api.Kind_Bool, true, nil},
+		{"custom.ratio", "custom_ratio", api.Kind_Float64, 1.5, nil},
+		{"custom.unicode", "custom_unicode", api.Kind_CString, "testé", nil},
+		// Task names can contain invalid UTF-8 (prctl(PR_SET_NAME)).
+		{"custom.invalid", "custom_invalid", api.Kind_CString, "bad\xff", "bad\uFFFD"},
 	}
 	fields := make([]datasource.FieldAccessor, len(attributes))
 	expected := make(map[string]any, len(attributes))
@@ -297,10 +301,14 @@ func testSampleAttributeNames(t *testing.T, sanitize bool) {
 		fields[i], err = tt.ds.AddField(attr.fieldName, attr.kind,
 			datasource.WithAnnotations(map[string]string{sampleAttributeAnnotation: "true"}))
 		require.NoError(t, err)
+		want := attr.value
+		if attr.want != nil {
+			want = attr.want
+		}
 		if sanitize {
-			expected[attr.labelName] = attr.value
+			expected[attr.labelName] = want
 		} else {
-			expected[attr.fieldName] = attr.value
+			expected[attr.fieldName] = want
 		}
 	}
 	_, err = tt.ds.AddField("k8s_podName", api.Kind_String)

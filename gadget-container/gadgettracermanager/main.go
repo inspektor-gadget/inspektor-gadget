@@ -1,4 +1,4 @@
-// Copyright 2019-2025 The Inspektor Gadget authors
+// Copyright 2019-2026 The Inspektor Gadget authors
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -21,6 +21,7 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -210,6 +211,30 @@ func main() {
 		}
 		service := gadgetservice.NewService(log.StandardLogger())
 		service.SetEventBufferLength(bufferLength)
+
+		// Set the global parameters for all operators using config file
+		for op, p := range service.GetOperatorMap() {
+			for pk := range p.ParamMap() {
+				ck := config.OperatorKey + "." + op.Name() + "." + pk
+				if config.Config.IsSet(ck) {
+					var value string
+
+					v := config.Config.Get(ck)
+					switch v.(type) {
+					default:
+						value = config.Config.GetString(ck)
+					case []interface{}:
+						slice := config.Config.GetStringSlice(ck)
+						value = strings.Join(slice, ",")
+					}
+
+					err := p.Set(pk, value)
+					if err != nil {
+						log.Fatalf("setting operator parameter %s: %v", ck, err)
+					}
+				}
+			}
+		}
 
 		mgr, err := instancemanager.New(local.New())
 		if err != nil {

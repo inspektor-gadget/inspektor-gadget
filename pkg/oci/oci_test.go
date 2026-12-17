@@ -1,4 +1,4 @@
-// Copyright 2023 The Inspektor Gadget authors
+// Copyright 2023-2026 The Inspektor Gadget authors
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -15,9 +15,16 @@
 package oci
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/opencontainers/go-digest"
@@ -28,6 +35,73 @@ import (
 	"oras.land/oras-go/v2/content/oci"
 	"oras.land/oras-go/v2/registry"
 )
+
+func TestSecretRedaction(t *testing.T) {
+	t.Parallel()
+
+	const secret = `{"auths":{"registry.example.com":{"auth":"c2VjcmV0"}}}`
+	raw := []byte(secret)
+
+	tests := []struct {
+		name     string
+		secret   []byte
+		expected string
+		// Representations of the secret that must never appear in the output.
+		forbidden []string
+	}{
+		{
+			name:     "set",
+			secret:   raw,
+			expected: "<redacted>",
+			forbidden: []string{
+				secret,
+				"c2VjcmV0",
+				fmt.Sprintf("%v", raw),
+				fmt.Sprintf("%x", raw),
+				fmt.Sprintf("%#v", raw),
+			},
+		},
+		{
+			name:     "nil",
+			secret:   nil,
+			expected: "<empty>",
+		},
+		{
+			name:     "empty",
+			secret:   []byte{},
+			expected: "<empty>",
+		},
+	}
+	verbs := []string{"%v", "%+v", "%#v", "%s", "%q", "%x", "%X", "%d"}
+
+	for _, tt := range tests {
+		auth := AuthOptions{AuthFile: "/some/file", SecretBytes: tt.secret}
+		values := map[string]any{
+			"Secret":        Secret(tt.secret),
+			"AuthOptions":   auth,
+			"*AuthOptions":  &auth,
+			"ImageOptions":  ImageOptions{AuthOptions: auth},
+			"*ImageOptions": &ImageOptions{AuthOptions: auth},
+		}
+
+		// Raw bytes must still be usable by consumers.
+		require.Equal(t, string(tt.secret), string(auth.SecretBytes))
+
+		for name, val := range values {
+			for _, verb := range verbs {
+				t.Run(tt.name+"/"+name+"/"+verb, func(t *testing.T) {
+					t.Parallel()
+
+					out := fmt.Sprintf(verb, val)
+					for _, f := range tt.forbidden {
+						require.NotContains(t, out, f)
+					}
+					require.Contains(t, out, tt.expected)
+				})
+			}
+		}
+	}
+}
 
 func TestExtendedCopyPreservesReferrers(t *testing.T) {
 	t.Parallel()
@@ -140,6 +214,68 @@ func pushBlob(t *testing.T, ctx context.Context, store *oci.Store, mediaType str
 		}
 	}
 	return desc
+}
+
+func TestExportGadgetImagesSharedManifestDeterministic(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	src, err := oci.New(t.TempDir())
+	require.NoError(t, err)
+
+	objectPath := filepath.Join(t.TempDir(), "program.bpf.o")
+	require.NoError(t, os.WriteFile(objectPath, []byte("shared eBPF object"), 0o600))
+
+	desc, err := createImageIndex(ctx, src, &BuildGadgetImageOpts{
+		ObjectPaths: map[string]*ObjectPath{
+			ArchAmd64: {EBPF: objectPath},
+			ArchArm64: {EBPF: objectPath},
+		},
+		MetadataPath: filepath.Join(t.TempDir(), "missing.yaml"),
+		CreatedDate:  "2026-01-01T00:00:00Z",
+	})
+	require.NoError(t, err)
+
+	const image = "example.com/shared-manifest:latest"
+	require.NoError(t, src.Tag(ctx, desc, image))
+
+	exportPath := filepath.Join(t.TempDir(), "export.tar")
+	var firstSum [sha256.Size]byte
+	for i := range 20 {
+		require.NoError(t, exportGadgetImages(ctx, src, exportPath, image))
+		data, err := os.ReadFile(exportPath)
+		require.NoError(t, err)
+
+		sum := sha256.Sum256(data)
+		if i == 0 {
+			firstSum = sum
+		} else {
+			require.Equal(t, firstSum, sum, "export %d differs", i)
+		}
+
+		tr := tar.NewReader(bytes.NewReader(data))
+		var index ocispec.Index
+		for {
+			header, err := tr.Next()
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			require.NoError(t, err)
+			if header.Name == "index.json" {
+				require.NoError(t, json.NewDecoder(tr).Decode(&index))
+				break
+			}
+		}
+		require.Len(t, index.Manifests, 2)
+		for _, manifest := range index.Manifests {
+			if manifest.Digest == desc.Digest {
+				continue
+			}
+			require.NotNil(t, manifest.Platform)
+			require.Equal(t, ArchAmd64, manifest.Platform.Architecture,
+				"export must consistently retain the first platform for a shared manifest")
+		}
+	}
 }
 
 func TestSplitIGDomain(t *testing.T) {

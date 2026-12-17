@@ -1,4 +1,4 @@
-// Copyright 2023-2025 The Inspektor Gadget authors
+// Copyright 2023-2026 The Inspektor Gadget authors
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -49,9 +49,31 @@ import (
 	"github.com/inspektor-gadget/inspektor-gadget/pkg/signature/verifier"
 )
 
+// Secret holds sensitive data (e.g. registry credentials). It implements
+// fmt.Formatter so that its content is never printed, whatever the verb used.
+//
+// Limitations:
+//   - fmt cannot call methods on values it reaches through unexported struct
+//     fields, so Format is bypassed and the raw bytes are printed. For example,
+//     with type wrapper struct{ opts AuthOptions }, fmt.Sprintf("%+v",
+//     wrapper{...}) leaks SecretBytes. Only store a Secret (or a struct
+//     containing one) in exported fields, or don't print such structs at all.
+//   - encoding/json ignores Format and would serialize the content as base64.
+//     If this type is ever marshaled to JSON (or another encoding), implement
+//     MarshalJSON (or the equivalent) to redact it as well.
+type Secret []byte
+
+func (s Secret) Format(f fmt.State, _ rune) {
+	if len(s) == 0 {
+		fmt.Fprint(f, "<empty>")
+		return
+	}
+	fmt.Fprint(f, "<redacted>")
+}
+
 type AuthOptions struct {
 	AuthFile    string
-	SecretBytes []byte
+	SecretBytes Secret
 	// InsecureRegistries is a list of registries that should be accessed over
 	// plain HTTP.
 	InsecureRegistries []string
@@ -167,7 +189,7 @@ func VerifyGadgetImage(ctx context.Context, image string, imgOpts *ImageOptions)
 				return fmt.Errorf("creating remote repository: %w", err)
 			}
 
-			desc, err := imageStore.Resolve(ctx, imageRef.String())
+			desc, err := resolveVerified(ctx, imageStore, imageRef.String())
 			if err != nil {
 				return fmt.Errorf("resolving %q in local store: %w", image, err)
 			}
@@ -243,7 +265,7 @@ func pullIfNotExist(ctx context.Context, imageStore oras.Target, authOpts *AuthO
 		return fmt.Errorf("normalizing image: %w", err)
 	}
 
-	_, err = imageStore.Resolve(ctx, targetImage.String())
+	_, err = resolveVerified(ctx, imageStore, targetImage.String())
 	if err == nil {
 		return nil
 	}
@@ -342,13 +364,16 @@ func tagGadgetImage(ctx context.Context, srcImage, dstImage string) (*GadgetImag
 	if err != nil {
 		return nil, fmt.Errorf("normalizing dst image: %w", err)
 	}
+	if _, ok := dst.(reference.Digested); ok {
+		return nil, fmt.Errorf("refusing to create a tag with a digest reference %q", dstImage)
+	}
 
 	ociStore, err := newLocalOciStore()
 	if err != nil {
 		return nil, fmt.Errorf("getting oci store: %w", err)
 	}
 
-	targetDescriptor, err := ociStore.Resolve(context.TODO(), src.String())
+	targetDescriptor, err := resolveVerified(ctx, ociStore, src.String())
 	if err != nil {
 		// Error message not that helpful
 		return nil, fmt.Errorf("resolving src: %w", err)
@@ -409,6 +434,10 @@ func ExportGadgetImages(ctx context.Context, dstFile string, images ...string) e
 		return fmt.Errorf("getting oci store: %w", err)
 	}
 
+	return exportGadgetImages(ctx, ociStore, dstFile, images...)
+}
+
+func exportGadgetImages(ctx context.Context, src oras.ReadOnlyGraphTarget, dstFile string, images ...string) error {
 	tmpDir, err := os.MkdirTemp("", "gadget-export-")
 	if err != nil {
 		return fmt.Errorf("creating temp dir: %w", err)
@@ -420,18 +449,23 @@ func ExportGadgetImages(ctx context.Context, dstFile string, images ...string) e
 		return fmt.Errorf("creating oci storage: %w", err)
 	}
 
+	copyOpts := oras.DefaultCopyOptions
+	// Shared manifest digests can have different platform descriptors. Copy
+	// them in order so the exported index always retains the same descriptor.
+	copyOpts.Concurrency = 1
+
 	for _, image := range images {
 		targetImage, err := normalizeImageName(image)
 		if err != nil {
 			return fmt.Errorf("normalizing image: %w", err)
 		}
-		desc, err := oras.Copy(ctx, ociStore, targetImage.String(), dstStore,
-			targetImage.String(), oras.DefaultCopyOptions)
+		desc, err := oras.Copy(ctx, src, targetImage.String(), dstStore,
+			targetImage.String(), copyOpts)
 		if err != nil {
 			return fmt.Errorf("copying image to remote repository: %w", err)
 		}
 
-		err = exporter.DefaultSignatureExporter.ExportSigningInformation(ctx, ociStore, dstStore, desc)
+		err = exporter.DefaultSignatureExporter.ExportSigningInformation(ctx, src, dstStore, desc)
 		if errors.Is(err, errdef.ErrNotFound) {
 			continue
 		}
@@ -565,7 +599,7 @@ func getGadgetImageDescriptor(ctx context.Context, store *oci.Store, fullTag str
 		Tag:        tag,
 	}
 
-	desc, err := store.Resolve(ctx, fullTag)
+	desc, err := resolveVerified(ctx, store, fullTag)
 	if err != nil {
 		return nil, fmt.Errorf("found tag %q but couldn't get a descriptor for it: %w", fullTag, err)
 	}
@@ -731,13 +765,35 @@ func SplitIGDomain(name string) (domain, remainder string) {
 
 func normalizeImageName(image string) (reference.Named, error) {
 	// Use the default gadget's registry if no domain is specified.
-	domain, remainer := SplitIGDomain(image)
+	domain, remainder := SplitIGDomain(image)
 
-	name, err := reference.ParseNormalizedNamed(domain + "/" + remainer)
+	name, err := reference.ParseNormalizedNamed(domain + "/" + remainder)
 	if err != nil {
 		return nil, fmt.Errorf("parsing normalized image %q: %w", image, err)
 	}
 	return reference.TagNameOnly(name), nil
+}
+
+// resolveVerified resolves ref in target. If ref pins a digest, it ensures the
+// resolved descriptor matches it. The OCI store resolves references as plain
+// strings, so an entry named "repo@sha256:X" could point to any content.
+func resolveVerified(ctx context.Context, target content.Resolver, ref string) (ocispec.Descriptor, error) {
+	desc, err := target.Resolve(ctx, ref)
+	if err != nil {
+		return ocispec.Descriptor{}, err
+	}
+
+	named, err := reference.ParseNormalizedNamed(ref)
+	if err != nil {
+		// Not a parseable image reference (e.g. a bare digest); nothing to check.
+		return desc, nil
+	}
+	if digested, ok := named.(reference.Digested); ok && digested.Digest() != desc.Digest {
+		return ocispec.Descriptor{}, fmt.Errorf("image %q resolves to digest %s in local store, expected %s",
+			ref, desc.Digest, digested.Digest())
+	}
+
+	return desc, nil
 }
 
 func getHostString(repository string) (string, error) {
@@ -834,7 +890,7 @@ func newRepository(image reference.Named, authOpts *AuthOptions) (*remote.Reposi
 }
 
 func getImageListDescriptor(ctx context.Context, target oras.ReadOnlyTarget, reference string) (ocispec.Index, error) {
-	imageListDescriptor, err := target.Resolve(ctx, reference)
+	imageListDescriptor, err := resolveVerified(ctx, target, reference)
 	if err != nil {
 		return ocispec.Index{}, fmt.Errorf("resolving image %q: %w", reference, err)
 	}
@@ -885,7 +941,7 @@ func ensureImage(ctx context.Context, imageStore oras.GraphTarget, image string,
 		if err != nil {
 			return fmt.Errorf("normalizing image: %w", err)
 		}
-		if _, err := imageStore.Resolve(ctx, targetImage.String()); err != nil {
+		if _, err := resolveVerified(ctx, imageStore, targetImage.String()); err != nil {
 			return fmt.Errorf("resolving image %q on local registry: %w", targetImage.String(), err)
 		}
 	}
@@ -900,7 +956,7 @@ func ensureImage(ctx context.Context, imageStore oras.GraphTarget, image string,
 
 		imageStr := normalizedImage.String()
 
-		desc, err := imageStore.Resolve(ctx, imageStr)
+		desc, err := resolveVerified(ctx, imageStore, imageStr)
 		if err != nil {
 			return fmt.Errorf("resolving image %q on local registry: %w", imageStr, err)
 		}

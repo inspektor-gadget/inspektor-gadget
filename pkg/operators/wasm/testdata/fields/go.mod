@@ -1,6 +1,6 @@
 module main
 
-go 1.26.0
+go 1.26.3
 
 require github.com/inspektor-gadget/inspektor-gadget v0.0.0
 

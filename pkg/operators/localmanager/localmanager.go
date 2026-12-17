@@ -24,7 +24,6 @@ import (
 
 	"github.com/cilium/ebpf"
 	"github.com/cilium/ebpf/rlimit"
-	"github.com/containerd/containerd/pkg/cri/constants"
 	securejoin "github.com/cyphar/filepath-securejoin"
 	"github.com/google/uuid"
 	"github.com/moby/sys/capability"
@@ -62,6 +61,8 @@ const (
 	RuntimeProtocol        = "runtime-protocol"
 	EnrichWithK8sApiserver = "enrich-with-k8s-apiserver"
 	KubeconfigPath         = "kubeconfig"
+	ContainerHook          = "container-hook"
+	NRISocketPath          = "nri-socketpath"
 )
 
 type MountNsMapSetter interface {
@@ -78,7 +79,30 @@ type localManager struct {
 	tracerCollection    *tracercollection.TracerCollection
 	externalCollections bool
 
-	fakeContainer *containercollection.Container
+	fakeContainer func() (*containercollection.Container, error)
+}
+
+func newFakeContainer() (*containercollection.Container, error) {
+	pidOne := uint32(1)
+	mntns, err := containerutils.GetMntNs(int(pidOne))
+	if err != nil {
+		return nil, fmt.Errorf("getting mount namespace ID for host PID %d: %w", pidOne, err)
+	}
+
+	// We need this fake container for gadget which rely only on the Attacher
+	// concept:
+	// * Network gadget will get the netns corresponding to PID 1 on their
+	//   own.
+	// * Others, like traceloop or advise seccomp-profile, need the mount
+	//   namespace ID to be set.
+	return &containercollection.Container{
+		Runtime: containercollection.RuntimeMetadata{
+			BasicRuntimeMetadata: types.BasicRuntimeMetadata{
+				ContainerPID: pidOne,
+			},
+		},
+		Mntns: mntns,
+	}, nil
 }
 
 // NewLocalManager creates a new LocalManager operator skipping the Init() method.
@@ -89,6 +113,7 @@ func NewLocalManager(containerCollection *containercollection.ContainerCollectio
 		containerCollection: containerCollection,
 		tracerCollection:    tracerCollection,
 		externalCollections: true,
+		fakeContainer:       sync.OnceValues(newFakeContainer),
 	}
 }
 
@@ -132,7 +157,7 @@ func (l *localManager) GlobalParamDescs() params.ParamDescs {
 		},
 		{
 			Key:          ContainerdNamespace,
-			DefaultValue: constants.K8sContainerdNamespace,
+			DefaultValue: runtimeclient.K8sContainerdNamespace,
 			Description:  "Containerd namespace to use",
 		},
 		{
@@ -150,6 +175,17 @@ func (l *localManager) GlobalParamDescs() params.ParamDescs {
 			Key:          KubeconfigPath,
 			DefaultValue: "", // Try in-cluster config by default
 			Description:  "Path to kubeconfig file. If not set, in-cluster config will be used.",
+		},
+		{
+			Key:            ContainerHook,
+			DefaultValue:   containercollection.ContainerHookFanotify,
+			Description:    "Mechanism to detect new containers: fanotify (all runtimes), nri (only containers managed via CRI, e.g. Kubernetes pods), auto (nri if its socket is reachable, else fanotify)",
+			PossibleValues: containercollection.ContainerHooks,
+		},
+		{
+			Key:          NRISocketPath,
+			DefaultValue: containercollection.DefaultNRISocketPath,
+			Description:  "NRI Unix socket path",
 		},
 	}
 }
@@ -229,30 +265,18 @@ func (l *localManager) Init(operatorParams *params.Params) error {
 		rc = append(rc, r)
 	}
 
-	pidOne := uint32(1)
-	mntns, err := containerutils.GetMntNs(int(pidOne))
-	if err != nil {
-		return fmt.Errorf("getting mount namespace ID for host PID %d: %w", pidOne, err)
+	if l.fakeContainer == nil {
+		l.fakeContainer = sync.OnceValues(newFakeContainer)
 	}
-
-	// We need this fake container for gadget which rely only on the Attacher
-	// concept:
-	// * Network gadget will get the netns corresponding to PID 1 on their
-	//   own.
-	// * Others, like traceloop or advise seccomp-profile, need the mount
-	//   namespace ID to bet set.
-	l.fakeContainer = &containercollection.Container{
-		Runtime: containercollection.RuntimeMetadata{
-			BasicRuntimeMetadata: types.BasicRuntimeMetadata{
-				ContainerPID: pidOne,
-			},
-		},
-		Mntns: mntns,
+	if _, err := l.fakeContainer(); err != nil {
+		return err
 	}
 
 	kubeconfig := operatorParams.Get(KubeconfigPath).AsString()
 	enrichWithK8s := operatorParams.Get(EnrichWithK8sApiserver).AsBool()
-	if err := l.initCollections(rc, kubeconfig, enrichWithK8s); err != nil {
+	containerHook := operatorParams.Get(ContainerHook).AsString()
+	nriSocketPath := operatorParams.Get(NRISocketPath).AsString()
+	if err := l.initCollections(rc, kubeconfig, enrichWithK8s, containerHook, nriSocketPath); err != nil {
 		log.Warnf("Failed to create container-collection")
 		log.Debugf("Failed to create container-collection: %s", err)
 	}
@@ -272,7 +296,7 @@ func hasEffectiveCap(cap capability.Cap) (bool, error) {
 }
 
 // initCollections initializes the container collection and tracer collection.
-func (l *localManager) initCollections(rc []*containerutilsTypes.RuntimeConfig, kubeconfig string, enrichWithK8s bool) error {
+func (l *localManager) initCollections(rc []*containerutilsTypes.RuntimeConfig, kubeconfig string, enrichWithK8s bool, containerHook, nriSocketPath string) error {
 	var cc containercollection.ContainerCollection
 
 	if err := rlimit.RemoveMemlock(); err != nil {
@@ -305,16 +329,18 @@ func (l *localManager) initCollections(rc []*containerutilsTypes.RuntimeConfig, 
 		containercollection.WithProcEnrichment(),
 	}...)
 
-	ok, err := hasEffectiveCap(capability.CAP_SYS_ADMIN)
+	hasSysAdmin, err := hasEffectiveCap(capability.CAP_SYS_ADMIN)
 	if err != nil {
 		log.Warnf("checking if binary has CAP_SYS_ADMIN: %v", err)
 	}
-
-	if ok {
-		ccOpts = append(ccOpts, containercollection.WithContainerFanotifyEbpf())
-	} else {
-		log.Warn("binary does not have CAP_SYS_ADMIN: new containers will not be detected")
+	fanotifyOpt := func(cc *containercollection.ContainerCollection) error {
+		if !hasSysAdmin {
+			log.Warn("binary does not have CAP_SYS_ADMIN: new containers will not be detected")
+			return nil
+		}
+		return containercollection.WithContainerFanotifyEbpf()(cc)
 	}
+	ccOpts = append(ccOpts, containercollection.WithContainerHook(containerHook, nriSocketPath, fanotifyOpt))
 
 	if kubeconfig != "" {
 		ccOpts = append(ccOpts, containercollection.WithKubeconfigPath(kubeconfig))
@@ -499,7 +525,11 @@ func (l *localManagerTrace) handleGadgetInstance(log logger.Logger) error {
 		}
 
 		if host {
-			containers = append(containers, l.manager.fakeContainer)
+			fakeContainer, err := l.manager.fakeContainer()
+			if err != nil {
+				return err
+			}
+			containers = append(containers, fakeContainer)
 		}
 
 		for _, container := range containers {
@@ -515,20 +545,13 @@ func (l *localManagerTrace) PostGadgetRun() error {
 		l.manager.tracerCollection.RemoveTracer(l.tracerID)
 	}
 	if l.subscriptionKey != "" {
-		host := l.params.Get(Host).AsBool()
-
 		log.Debugf("calling Unsubscribe()")
 		l.manager.containerCollection.Unsubscribe(l.subscriptionKey)
-
-		if l.attacher != nil {
-			// emit detach for all remaining containers
-			for container := range l.attachedContainers {
-				l.attacher.DetachContainer(container)
-			}
-
-			if host {
-				l.attacher.DetachContainer(l.manager.fakeContainer)
-			}
+	}
+	if l.attacher != nil {
+		// emit detach for all remaining containers (including fakeContainer when host=true)
+		for container := range l.attachedContainers {
+			l.attacher.DetachContainer(container)
 		}
 	}
 	return nil
@@ -701,7 +724,11 @@ func (l *localManagerTraceWrapper) Start(gadgetCtx operators.GadgetContext) erro
 
 	extraContainers := []*containercollection.Container{}
 	if host {
-		extraContainers = append(extraContainers, l.manager.fakeContainer)
+		fakeContainer, err := l.manager.fakeContainer()
+		if err != nil {
+			return err
+		}
+		extraContainers = append(extraContainers, fakeContainer)
 	}
 
 	return l.containersPublisher.PublishContainers(false, extraContainers, containerSelector)
@@ -746,9 +773,15 @@ func isDefaultContainerRuntimeConfig(runtimes []*containerutilsTypes.RuntimeConf
 	return true
 }
 
+func newLocalManager() *localManager {
+	return &localManager{
+		fakeContainer: sync.OnceValues(newFakeContainer),
+	}
+}
+
 func init() {
-	lm := &localManager{}
+	lm := newLocalManager()
 	operators.RegisterDataOperator(lm)
 }
 
-var LocalManagerOperator = &localManager{}
+var LocalManagerOperator = newLocalManager()

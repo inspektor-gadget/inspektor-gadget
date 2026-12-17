@@ -28,6 +28,7 @@ import (
 	log "github.com/sirupsen/logrus"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	runtimeclient "github.com/inspektor-gadget/inspektor-gadget/pkg/container-utils/runtime-client"
 	eventtypes "github.com/inspektor-gadget/inspektor-gadget/pkg/types"
 )
 
@@ -83,9 +84,28 @@ type ContainerCollection struct {
 	// disableContainerRuntimeWarnings is used to disable warnings about container runtimes.
 	disableContainerRuntimeWarnings bool
 
+	// runtimeEnrichment is set when WithContainerRuntimeEnrichment added an
+	// enricher using a runtime client.
+	runtimeEnrichment bool
+
+	// runtimeClients are the clients used by the runtime enrichers. They are
+	// only added by options, before container hooks start.
+	runtimeClients map[eventtypes.RuntimeName]runtimeclient.ContainerRuntimeClient
+	// k8sEnrichment is set by WithKubernetesEnrichment.
+	k8sEnrichment bool
+
 	// kubeconfigPath is the path to the kubeconfig file, or empty for in-cluster config.
 	// Some options like WithPodInformer will use it.
 	kubeconfigPath string
+
+	// ociConfigForInitialContainer loads config.json per initial container
+	// right before enrichment in Initialize().
+	ociConfigForInitialContainer bool
+
+	// dropOCIConfig clears container.OciConfig after all enrichers run in
+	// AddContainer so the OCI spec JSON is not retained in memory for the
+	// container's lifetime.
+	dropOCIConfig bool
 }
 
 // ContainerCollectionOption are options to pass to
@@ -94,7 +114,7 @@ type ContainerCollectionOption func(*ContainerCollection) error
 
 // Initialize initializes a ContainerCollection. It is
 // useful when ContainerCollection is embedded as an anonymous struct because
-// we don't use a contructor in that case.
+// we don't use a constructor in that case.
 func (cc *ContainerCollection) Initialize(options ...ContainerCollectionOption) error {
 	cc.done = make(chan struct{})
 
@@ -106,6 +126,12 @@ func (cc *ContainerCollection) Initialize(options ...ContainerCollectionOption) 
 	for _, o := range options {
 		err := o(cc)
 		if err != nil {
+			// Stop option-owned workers before running their cleanup functions.
+			close(cc.done)
+			for i := len(cc.cleanUpFuncs) - 1; i >= 0; i-- {
+				cc.cleanUpFuncs[i]()
+			}
+			cc.cleanUpFuncs = nil
 			return err
 		}
 	}
@@ -113,8 +139,17 @@ func (cc *ContainerCollection) Initialize(options ...ContainerCollectionOption) 
 	// Consume initial containers that might have been fetched by
 	// functional options. This is done after all functional options have
 	// been called, so that cc.containerEnrichers is fully set up.
-	for _, container := range cc.initialContainers {
+	for i, container := range cc.initialContainers {
+		if cc.ociConfigForInitialContainer && container.OciConfig == "" {
+			cfg, err := ociConfigForContainerFunc(container)
+			if err != nil {
+				log.Errorf("OCIConfig enricher: failed to get OCI config for container %s: %s", container.Runtime.ContainerID, err)
+			} else {
+				container.OciConfig = cfg
+			}
+		}
 		cc.AddContainer(container)
+		cc.initialContainers[i] = nil
 	}
 	cc.initialContainers = nil
 
@@ -211,6 +246,9 @@ func (cc *ContainerCollection) AddContainer(container *Container) {
 		return
 	}
 
+	if container.K8s.ownerReferenceMu == nil {
+		container.K8s.ownerReferenceMu = &sync.Mutex{}
+	}
 	for _, enricher := range cc.containerEnrichers {
 		ok := enricher(container)
 		// Enrichers can decide to drop a container
@@ -220,8 +258,16 @@ func (cc *ContainerCollection) AddContainer(container *Container) {
 		}
 	}
 
-	_, loaded := cc.containers.LoadOrStore(container.Runtime.ContainerID, container)
+	if cc.dropOCIConfig {
+		container.OciConfig = ""
+	}
+
+	stored, loaded := cc.containers.LoadOrStore(container.Runtime.ContainerID, container)
 	if loaded {
+		if stored != container {
+			// Enrichers may have attached resources before duplicate detection.
+			container.close()
+		}
 		return
 	}
 	cc.mu.Lock()
@@ -521,17 +567,16 @@ func (cc *ContainerCollection) Unsubscribe(key interface{}) {
 
 func (cc *ContainerCollection) Close() {
 	cc.mu.Lock()
-	defer cc.mu.Unlock()
-
-	close(cc.done)
-
 	if !cc.initialized || cc.closed {
+		cc.mu.Unlock()
 		panic("ContainerCollection is not initialized or has been closed")
 	}
 
 	// TODO: it's not clear if we want/can allow to re-initialize
 	// this instance yet, so we don't set cc.initialized = false.
 	cc.closed = true
+	close(cc.done)
+	cc.mu.Unlock()
 
 	for _, f := range cc.cleanUpFuncs {
 		f()
@@ -539,6 +584,8 @@ func (cc *ContainerCollection) Close() {
 
 	// Similar to RemoveContainer() on all containers but without publishing
 	// events.
+	cc.mu.Lock()
+	defer cc.mu.Unlock()
 	cc.containers.Range(func(key, value interface{}) bool {
 		c := value.(*Container)
 		c.close()
