@@ -86,6 +86,13 @@ const (
 	// AnnotationPCAPInterfaceVar registers a field to become part of the interface comment variables
 	// with the given name
 	AnnotationPCAPInterfaceVar = "pcap.interface-var"
+
+	// maxPCAPInterfaces is the maximum number of interfaces written in a
+	// PCAPNG capture.
+	maxPCAPInterfaces = 4096
+	// maxPCAPInterfaceKeysSize is the maximum total size, in bytes, of the
+	// keys identifying the interfaces of a PCAPNG capture.
+	maxPCAPInterfaceKeysSize = 4 * 1024 * 1024
 )
 
 var (
@@ -550,6 +557,8 @@ func (o *cliOperatorInstance) PreStart(gadgetCtx operators.GadgetContext) error 
 			}
 
 			interfaces := make(map[string]int)
+			interfaceKeysSize := 0
+			interfaceLimitWarned := false
 
 			ds.Subscribe(func(ds datasource.DataSource, data datasource.Data) error {
 				mu.Lock()
@@ -568,6 +577,16 @@ func (o *cliOperatorInstance) PreStart(gadgetCtx operators.GadgetContext) error 
 
 				pcapInterface, ok := interfaces[ifIndex]
 				if !ok {
+					if len(interfaces) >= maxPCAPInterfaces ||
+						interfaceKeysSize+len(ifIndex) > maxPCAPInterfaceKeysSize {
+						if !interfaceLimitWarned {
+							gadgetCtx.Logger().Warnf("too many PCAPNG interfaces (maximum %d interfaces and %d bytes of keys), dropping packets for new interfaces",
+								maxPCAPInterfaces, maxPCAPInterfaceKeysSize)
+							interfaceLimitWarned = true
+						}
+						return nil
+					}
+
 					// Build description for interface
 					var description strings.Builder
 					for i, f := range interfaceVarFns {
@@ -588,6 +607,7 @@ func (o *cliOperatorInstance) PreStart(gadgetCtx operators.GadgetContext) error 
 						return err
 					}
 					interfaces[ifIndex] = newIndex
+					interfaceKeysSize += len(ifIndex)
 					pcapInterface = newIndex
 				}
 
