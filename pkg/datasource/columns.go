@@ -160,6 +160,9 @@ func (ds *dataSource) Columns() (*columns.Columns[DataTuple], error) {
 				if err != nil {
 					return nil, fmt.Errorf("reading precision for column %q: %w", f.Name, err)
 				}
+				if attributes.Precision < -1 || attributes.Precision > columns.MaxColumnPrecision {
+					return nil, fmt.Errorf("precision %d for column %q must be between -1 and %d", attributes.Precision, f.Name, columns.MaxColumnPrecision)
+				}
 			}
 		}
 
