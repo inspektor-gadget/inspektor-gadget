@@ -32,6 +32,8 @@ func NewContainerFactory(containerRuntime string) (ContainerFactory, error) {
 	switch types.String2RuntimeName(containerRuntime) {
 	case types.RuntimeNameDocker:
 		return &DockerManager{}, nil
+	case types.RuntimeNameCrio:
+		return &CrioManager{}, nil
 	case types.RuntimeNameContainerd:
 		return &ContainerdManager{}, nil
 	default:
