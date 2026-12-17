@@ -71,6 +71,9 @@ func getWidth(refType reflect.Type, value string) (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("invalid width %q: %w", value, err)
 	}
+	if res > columns.MaxColumnWidth {
+		return 0, fmt.Errorf("width %d exceeds maximum %d", res, columns.MaxColumnWidth)
+	}
 
 	return res, nil
 }
