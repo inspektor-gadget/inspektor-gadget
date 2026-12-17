@@ -1,4 +1,4 @@
-FROM --platform=${BUILDPLATFORM} golang:1.26.10-alpine@sha256:27f2d3b83cfc5803c8078f8e730af0f7c431bf067afaec8f60a36fb763187cba AS builder
+FROM --platform=${BUILDPLATFORM} golang:1.26.12-alpine@sha256:d34389256c71ba781b9caf896befc399bc5327885fe91de8d3edf449a6c04b2c AS builder
 
 ARG TARGETARCH
 
