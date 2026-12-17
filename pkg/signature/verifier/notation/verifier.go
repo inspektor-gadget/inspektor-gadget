@@ -31,6 +31,7 @@ import (
 	"github.com/notaryproject/notation-go/verifier/trustpolicy"
 	"github.com/notaryproject/notation-go/verifier/truststore"
 	"oras.land/oras-go/v2"
+	"oras.land/oras-go/v2/errdef"
 
 	"github.com/inspektor-gadget/inspektor-gadget/pkg/signature/helpers"
 )
@@ -129,6 +130,12 @@ func (n *Verifier) Verify(ctx context.Context, imageStore oras.GraphTarget, ref 
 	// We cannot use oras.ReadOnlyGraphTarget in Verifier interface as
 	// registry.NewRepository() expects an oras.GraphTarget.
 	_, _, err = notation.Verify(ctx, n.Verifier, registry.NewRepository(imageStore), verifyOptions)
+	if err != nil {
+		var retrievalErr notation.SignatureRetrievalFailedError
+		if errors.As(err, &retrievalErr) && strings.Contains(retrievalErr.Msg, "no signature is associated with") {
+			return fmt.Errorf("%w: %w", err, errdef.ErrNotFound)
+		}
+	}
 
 	return err
 }

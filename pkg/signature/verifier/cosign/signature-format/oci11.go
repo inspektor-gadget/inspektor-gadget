@@ -17,10 +17,12 @@ package signatureformat
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"oras.land/oras-go/v2"
+	"oras.land/oras-go/v2/errdef"
 
 	"github.com/inspektor-gadget/inspektor-gadget/pkg/signature/helpers"
 )
@@ -45,6 +47,9 @@ func (*OCI11Format) FindSignatureTag(ctx context.Context, imageStore oras.GraphT
 	signingInfoTag, err := helpers.FindCosignSignatureTag(ctx, imageStore, imageDigest)
 	if err == nil {
 		return signingInfoTag, nil
+	}
+	if !errors.Is(err, errdef.ErrNotFound) && !errors.Is(err, errdef.ErrUnsupported) {
+		return "", err
 	}
 
 	signingInfoTag, err = helpers.CraftSignatureIndexTag(imageDigest)
@@ -71,7 +76,7 @@ func (*OCI11Format) FindSignatureTag(ctx context.Context, imageStore oras.GraphT
 		}
 	}
 
-	return "", fmt.Errorf("signature tag not found for index %q", signingInfoTag)
+	return "", fmt.Errorf("signature tag not found for index %q: %w", signingInfoTag, errdef.ErrNotFound)
 }
 
 func (*OCI11Format) LoadSignatureAndPayload(ctx context.Context, imageStore oras.GraphTarget, signatureTag string) ([]byte, []byte, []byte, error) {
