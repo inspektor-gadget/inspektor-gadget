@@ -2034,6 +2034,7 @@ jobs:
       - name: Push gadgets
         if: github.event_name != 'pull_request'
         env:
+          BUILDER_IMAGE: ${{ needs.build-helper-images.outputs.gadget_builder_image }}
           GADGET_REPOSITORY: ${{ steps.set-repo-determine-image-tag.outputs.gadget-repository }}
           GADGET_TAG: ${{ steps.set-repo-determine-image-tag.outputs.gadget-tag }}
           GADGET_PUSH_RETRIES: 5
