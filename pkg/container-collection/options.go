@@ -94,6 +94,24 @@ func containerRuntimeEnricher(
 		return true
 	}
 
+	// If only pod labels are missing, avoid fetching container metadata again.
+	if runtimeclient.IsEnrichedWithRuntimeMetadata(container.Runtime.BasicRuntimeMetadata) &&
+		container.K8s.Namespace != "" && container.K8s.PodName != "" &&
+		container.K8s.ContainerName != "" && container.K8s.PodLabels == nil &&
+		container.SandboxId != "" {
+		if podLabelClient, ok := runtimeClient.(interface {
+			GetPodLabels(string) (map[string]string, error)
+		}); ok {
+			labels, err := podLabelClient.GetPodLabels(container.SandboxId)
+			if err != nil {
+				log.Warnf("Runtime enricher (%s): failed to GetPodLabels: %s", runtimeName, err)
+				return true
+			}
+			container.SetPodLabels(labels)
+			return true
+		}
+	}
+
 	// For new CRI-O containers, the next GetContainer() call will always fail
 	// because the container doesn't exist yet. So, if we have the sandbox ID,
 	// let's enrich the container at least with the PodLabels as the PodSandbox
