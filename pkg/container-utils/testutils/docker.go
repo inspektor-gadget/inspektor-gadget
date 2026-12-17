@@ -163,6 +163,10 @@ func (d *DockerContainer) Run(t *testing.T) {
 		err := d.removeAndClose()
 		require.NoError(t, err, "Failed to remove container")
 	}
+
+	if d.options.wait && d.options.expectedExitCode != nil {
+		require.Equal(t, *d.options.expectedExitCode, containerJSON.State.ExitCode, "Unexpected exit code for container %q", d.name)
+	}
 }
 
 func (d *DockerContainer) Start(t *testing.T) {

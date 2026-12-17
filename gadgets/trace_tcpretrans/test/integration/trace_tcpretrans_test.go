@@ -25,6 +25,30 @@ import (
 	"github.com/inspektor-gadget/inspektor-gadget/pkg/testing/utils"
 )
 
+// Drop traffic to the loopback listener until ss reports a retransmitted SYN.
+const loopbackRetransmission = `exec timeout 20 /bin/sh -e <<'RETRANSMIT'
+printf 'ok\n' > /tmp/index.html
+httpd -p 127.0.0.1:18080 -h /tmp
+test -n "$(ss -Hlnt '( sport = :18080 )')" || { echo "HTTP listener did not start" >&2; exit 1; }
+tc qdisc add dev lo clsact
+tc filter add dev lo egress protocol ip u32 \
+	match ip protocol 6 0xff match ip dport 18080 0xffff action drop
+wget --no-proxy --timeout=15 --tries=1 -O /dev/null http://127.0.0.1:18080/ &
+client=$!
+for i in $(seq 1 8); do
+	if ss -Hnti state syn-sent '( dport = :18080 )' | grep -Eq 'retrans:[0-9]+/[1-9][0-9]*'; then
+		tc qdisc del dev lo clsact
+		wait "$client"
+		echo 'SYN retransmission confirmed'
+		exit 0
+	fi
+	sleep 1
+done
+echo 'Fixture did not generate a SYN retransmission' >&2
+exit 1
+RETRANSMIT
+`
+
 type traceTCPretransEvent struct {
 	utils.CommonData
 
@@ -43,38 +67,38 @@ func TestTraceTCPretrans(t *testing.T) {
 
 	// Run ig directly and use a privileged Docker container to inject packet loss.
 	if utils.CurrentTestComponent != utils.IgLocalTestComponent || utils.Runtime != "docker" {
-		t.Skip("The retransmission test requires local Docker")
+		t.Skip("The retransmission fixture requires local Docker")
 	}
 
 	const containerName = "test-trace-tcpretrans"
 	const containerImage = gadgettesting.NetworkMultitoolImage
-	const workload = "tc qdisc add dev eth0 root netem drop 30% && while true; do wget --no-check-certificate -q -O /dev/null https://1.1.1.1; sleep 0.1; done"
 	testContainer := (&containers.DockerManager{}).NewContainer(
 		containerName,
-		workload,
+		loopbackRetransmission,
 		containers.WithContainerImage(containerImage),
 		containers.WithPrivileged(),
+		containers.WithExpectedExitCode(0),
 	)
-	testContainer.Start(t)
-	t.Cleanup(func() {
-		testContainer.Stop(t)
-	})
 	traceTCPCmd := igrunner.New("trace_tcpretrans",
-		igrunner.WithFlags("-r=docker", "--timeout=5"),
+		igrunner.WithFlags("-r=docker", "--containername="+containerName),
+		igrunner.WithStartAndStop(),
 		igrunner.WithValidateOutput(func(t *testing.T, output string) {
+			if t.Failed() {
+				return
+			}
 			expectedEntries := &traceTCPretransEvent{
 				CommonData: utils.BuildCommonData(containerName, utils.WithContainerImageName(containerImage), utils.WithContainerID(testContainer.ID())),
 				Proc:       utils.BuildProc("wget", 0, 0),
 				Src: utils.L4Endpoint{
-					Addr:    utils.NormalizedStr,
+					Addr:    "127.0.0.1",
 					Version: 4,
 					Port:    utils.NormalizedInt,
 					Proto:   "TCP",
 				},
 				Dst: utils.L4Endpoint{
-					Addr:    utils.NormalizedStr,
+					Addr:    "127.0.0.1",
 					Version: 4,
-					Port:    443,
+					Port:    18080,
 					Proto:   "TCP",
 				},
 				Type: "RETRANS",
@@ -88,17 +112,11 @@ func TestTraceTCPretrans(t *testing.T) {
 				utils.NormalizeString(&e.Timestamp)
 				utils.NormalizeInt(&e.NetNs)
 				utils.NormalizeProc(&e.Proc)
-				utils.NormalizeString(&e.Src.Addr)
 				utils.NormalizeInt(&e.Src.Port)
-
-				if e.Dst.Addr != "1.1.1.1" && e.Dst.Addr != "1.0.0.1" {
-					t.Fatalf("unexpected destination address: %s", e.Dst.Addr)
-				}
-				utils.NormalizeString(&e.Dst.Addr)
 			}
 			match.MatchEntries(t, match.JSONMultiObjectMode, output, normalize, expectedEntries)
 		}),
 	)
 
-	igtesting.RunTestSteps([]igtesting.TestStep{traceTCPCmd}, t)
+	igtesting.RunTestSteps([]igtesting.TestStep{traceTCPCmd, testContainer}, t)
 }
