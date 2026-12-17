@@ -527,7 +527,7 @@ jobs:
         platforms: ${{ matrix.os }}/${{ matrix.platform }}
         # The following permits to generate SBOM:
         # https://github.com/moby/buildkit/issues/2773#issue-1194754388
-        build-args: BUILDKIT_SYNTAX=crazymax/dockerfile:sbom
+        build-args: BUILDKIT_SYNTAX=crazymax/dockerfile:sbom@sha256:<FILL_ME>
     # build time will not be increased with this workflow because of internal cache
     # buildx is used here since it allows push-by-digest to avoid platform specific tags
     - name: Publish gadget ${{ matrix.os }} ${{ matrix.platform }} container image to registry
@@ -562,7 +562,15 @@ jobs:
         image_digest=$(echo "$manifest" | jq -e '[.manifests[] | select ( .platform.architecture == "${{ matrix.platform }}" and .platform.os == "${{ matrix.os }}" )] | if length != 1 then empty else .[0].digest end')
         image_digest=$(echo "$image_digest" | tr -d '"')
 
-        sbom_digest=$(oras attach "${CONTAINER_REPO}@${image_digest}" /tmp/gadget-container-image-${{ matrix.os }}-${{ matrix.platform }}/sbom_cyclonedx.json --disable-path-validation --artifact-type example/sbom | grep 'Digest:' | awk '{ print $2 }')
+        sbom=/tmp/gadget-container-image-${{ matrix.os }}-${{ matrix.platform }}/sbom_cyclonedx.json
+        if [ -L "$sbom" ] || [ ! -f "$sbom" ]; then
+          echo "$sbom is not a regular file" >&2
+          exit 1
+        fi
+        sbom_dir=$(mktemp -d)
+        cp --no-dereference "$sbom" "$sbom_dir/sbom_cyclonedx.json"
+        cd "$sbom_dir"
+        sbom_digest=$(oras attach "${CONTAINER_REPO}@${image_digest}" sbom_cyclonedx.json --artifact-type example/sbom | grep 'Digest:' | awk '{ print $2 }')
 
         echo "sbom-${{ matrix.platform }}=${sbom_digest}" >> $GITHUB_OUTPUT
     - name: Sign the SBOM
@@ -686,7 +694,7 @@ jobs:
         build-args: |
           VERSION=${{ steps.set-repo-determine-image-tag.outputs.image-tag }}
           GADGET_BUILDER=${{ needs.build-helper-images.outputs.gadget_builder_image }}
-          BUILDKIT_SYNTAX=crazymax/dockerfile:sbom
+          BUILDKIT_SYNTAX=crazymax/dockerfile:sbom@sha256:<FILL_ME>
     # build time will not be increased with this workflow because of internal cache
     # buildx is used here since it allows push-by-digest to avoid platform specific tags
     - name: Publish ig ${{ matrix.os }} ${{ matrix.platform }} container image to registry
@@ -722,7 +730,15 @@ jobs:
         image_digest=$(echo $manifest | jq -e '[.manifests[] | select ( .platform.architecture == "${{ matrix.platform }}" and .platform.os == "${{ matrix.os }}" )] | if length != 1 then empty else .[0].digest end')
         image_digest=$(echo "$image_digest" | tr -d '"')
 
-        sbom_digest=$(oras attach "${CONTAINER_REPO}@${image_digest}" /tmp/ig-container-image-${{ matrix.os }}-${{ matrix.platform }}/sbom_cyclonedx.json --disable-path-validation --artifact-type example/sbom | grep 'Digest:' | awk '{ print $2 }')
+        sbom=/tmp/ig-container-image-${{ matrix.os }}-${{ matrix.platform }}/sbom_cyclonedx.json
+        if [ -L "$sbom" ] || [ ! -f "$sbom" ]; then
+          echo "$sbom is not a regular file" >&2
+          exit 1
+        fi
+        sbom_dir=$(mktemp -d)
+        cp --no-dereference "$sbom" "$sbom_dir/sbom_cyclonedx.json"
+        cd "$sbom_dir"
+        sbom_digest=$(oras attach "${CONTAINER_REPO}@${image_digest}" sbom_cyclonedx.json --artifact-type example/sbom | grep 'Digest:' | awk '{ print $2 }')
 
         echo "sbom-${{ matrix.platform }}=${sbom_digest}" >> $GITHUB_OUTPUT
     - name: Sign the SBOM
@@ -869,7 +885,7 @@ jobs:
         platforms: ${{ matrix.os }}/${{ matrix.platform }}
         build-args: |
           VERSION=${{ steps.set-repo-determine-image-tag.outputs.image-tag }}
-          BUILDKIT_SYNTAX=crazymax/dockerfile:sbom
+          BUILDKIT_SYNTAX=crazymax/dockerfile:sbom@sha256:<FILL_ME>
     - name: Publish gpu-ebpf-bridge ${{ matrix.os }} ${{ matrix.platform }} container image to registry
       id: publish-gpu-ebpf-bridge-container-images
       if: github.event_name != 'pull_request'
@@ -900,7 +916,15 @@ jobs:
         image_digest=$(echo $manifest | jq -e '[.manifests[] | select ( .platform.architecture == "${{ matrix.platform }}" and .platform.os == "${{ matrix.os }}" )] | if length != 1 then empty else .[0].digest end')
         image_digest=$(echo "$image_digest" | tr -d '"')
 
-        sbom_digest=$(oras attach "${CONTAINER_REPO}@${image_digest}" /tmp/gpu-ebpf-bridge-container-image-${{ matrix.os }}-${{ matrix.platform }}/sbom_cyclonedx.json --disable-path-validation --artifact-type example/sbom | grep 'Digest:' | awk '{ print $2 }')
+        sbom=/tmp/gpu-ebpf-bridge-container-image-${{ matrix.os }}-${{ matrix.platform }}/sbom_cyclonedx.json
+        if [ -L "$sbom" ] || [ ! -f "$sbom" ]; then
+          echo "$sbom is not a regular file" >&2
+          exit 1
+        fi
+        sbom_dir=$(mktemp -d)
+        cp --no-dereference "$sbom" "$sbom_dir/sbom_cyclonedx.json"
+        cd "$sbom_dir"
+        sbom_digest=$(oras attach "${CONTAINER_REPO}@${image_digest}" sbom_cyclonedx.json --artifact-type example/sbom | grep 'Digest:' | awk '{ print $2 }')
 
         echo "sbom-${{ matrix.platform }}=${sbom_digest}" >> $GITHUB_OUTPUT
     - name: Sign the SBOM
