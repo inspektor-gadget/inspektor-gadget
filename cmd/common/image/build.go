@@ -559,10 +559,10 @@ func buildInContainer(opts *cmdOpts, conf *buildFile) error {
 	if inspektorGadetSrcPath != "" {
 		pathHost = inspektorGadetSrcPath
 		// find the gadget relative path to the inspektor-gadget source
-		if !strings.HasPrefix(cwd, inspektorGadetSrcPath) {
+		gadgetRelativePath, err := filepath.Rel(inspektorGadetSrcPath, cwd)
+		if err != nil || !filepath.IsLocal(gadgetRelativePath) {
 			return fmt.Errorf("the current directory %q is not under the inspektor-gadget source path %q", cwd, inspektorGadetSrcPath)
 		}
-		gadgetRelativePath := strings.TrimPrefix(cwd, inspektorGadetSrcPath)
 		gadgetSourcePath = filepath.Join("/work", gadgetRelativePath)
 
 		// use in-tree headers too
@@ -593,13 +593,12 @@ func buildInContainer(opts *cmdOpts, conf *buildFile) error {
 		return fmt.Errorf("building build pipeline: %w", err)
 	}
 
-	// The work mount ReadOnly field is updated as false, to allow Cargo.lock to compiled in /work folder for rust source code.
 	mounts := []mount.Mount{
 		{
 			Type:     mount.TypeBind,
 			Target:   "/work",
 			Source:   pathHost,
-			ReadOnly: false,
+			ReadOnly: true,
 		},
 		{
 			Type:   mount.TypeBind,
@@ -610,20 +609,44 @@ func buildInContainer(opts *cmdOpts, conf *buildFile) error {
 
 	if opts.btfgen {
 		mounts = append(mounts, mount.Mount{
-			Type:   mount.TypeBind,
-			Target: "/btfhub-archive",
-			Source: opts.btfhubarchive,
+			Type:     mount.TypeBind,
+			Target:   "/btfhub-archive",
+			Source:   opts.btfhubarchive,
+			ReadOnly: true,
 		})
 	}
 
+	initProcess := true
+	pidsLimit := int64(1024)
 	containerCreateOptions := client.ContainerCreateOptions{
 		Config: &container.Config{
 			Image:      opts.builderImage,
 			Cmd:        []string{"sleep", "inf"},
 			WorkingDir: gadgetSourcePath,
+			// The root filesystem is read-only, so point every tool needing
+			// a writable home or cache to the /tmp tmpfs. GOCACHE and
+			// GOMODCACHE are already set to /tmp in the builder image.
+			Env: []string{
+				"HOME=/tmp/home",
+				"CARGO_HOME=/tmp/cargo",
+				// The toolchain is installed there by the builder image,
+				// keep it independent of HOME.
+				"RUSTUP_HOME=/root/.rustup",
+				"RUSTC=/root/.cargo/bin/rustc",
+			},
 		},
 		HostConfig: &container.HostConfig{
-			Mounts: mounts,
+			Mounts:         mounts,
+			CapDrop:        []string{"ALL"},
+			SecurityOpt:    []string{"no-new-privileges"},
+			ReadonlyRootfs: true,
+			Tmpfs: map[string]string{
+				"/tmp": "rw,exec,nosuid,nodev,mode=1777",
+			},
+			Init: &initProcess,
+			Resources: container.Resources{
+				PidsLimit: &pidsLimit,
+			},
 		},
 	}
 
