@@ -16,14 +16,10 @@ package rawsock
 
 import (
 	"encoding/binary"
-	"runtime"
 	"syscall"
 	"unsafe"
 
-	"github.com/vishvananda/netns"
-
-	"github.com/inspektor-gadget/inspektor-gadget/pkg/utils/host"
-	netnsig "github.com/inspektor-gadget/inspektor-gadget/pkg/utils/netns"
+	"github.com/inspektor-gadget/inspektor-gadget/pkg/utils/nsenter"
 )
 
 // Both openRawSock and htons are from github.com/cilium/ebpf:
@@ -41,38 +37,27 @@ func htons(i uint16) uint16 {
 // passed as parameter.
 // Returns the sock fd and an error.
 func OpenRawSock(pid uint32) (int, error) {
-	if pid != 0 {
-		// Lock the OS Thread so we don't accidentally switch namespaces
-		runtime.LockOSThread()
-		defer runtime.UnlockOSThread()
-
-		// Save the current network namespace
-		origns, _ := netns.Get()
-		defer origns.Close()
-
-		netnsHandle, err := netnsig.GetFromPidWithAltProcfs(int(pid), host.HostProcFs)
+	sock := -1
+	err := nsenter.NetnsEnter(int(pid), func() error {
+		fd, err := syscall.Socket(syscall.AF_PACKET, syscall.SOCK_RAW|syscall.SOCK_NONBLOCK|syscall.SOCK_CLOEXEC, int(htons(syscall.ETH_P_ALL)))
 		if err != nil {
-			return -1, err
+			return err
 		}
-		defer netnsHandle.Close()
-		err = netns.Set(netnsHandle)
-		if err != nil {
-			return -1, err
+		sll := syscall.SockaddrLinklayer{
+			Ifindex:  0, // 0 matches any interface
+			Protocol: htons(syscall.ETH_P_ALL),
 		}
-
-		// Switch back to the original namespace
-		defer netns.Set(origns)
-	}
-
-	sock, err := syscall.Socket(syscall.AF_PACKET, syscall.SOCK_RAW|syscall.SOCK_NONBLOCK|syscall.SOCK_CLOEXEC, int(htons(syscall.ETH_P_ALL)))
+		if err := syscall.Bind(fd, &sll); err != nil {
+			syscall.Close(fd)
+			return err
+		}
+		sock = fd
+		return nil
+	})
 	if err != nil {
-		return -1, err
-	}
-	sll := syscall.SockaddrLinklayer{
-		Ifindex:  0, // 0 matches any interface
-		Protocol: htons(syscall.ETH_P_ALL),
-	}
-	if err := syscall.Bind(sock, &sll); err != nil {
+		if sock >= 0 {
+			syscall.Close(sock)
+		}
 		return -1, err
 	}
 	return sock, nil
