@@ -21,7 +21,11 @@ import (
 
 	"github.com/distribution/reference"
 	"github.com/stretchr/testify/require"
+	"oras.land/oras-go/v2"
 	"oras.land/oras-go/v2/content/oci"
+	"oras.land/oras-go/v2/errdef"
+
+	"github.com/inspektor-gadget/inspektor-gadget/pkg/signature/helpers"
 )
 
 func TestNewVerifier(t *testing.T) {
@@ -90,9 +94,10 @@ func TestVerify(t *testing.T) {
 	t.Parallel()
 
 	type testDefinition struct {
-		opts      VerifierOptions
-		image     string
-		shouldErr bool
+		opts           VerifierOptions
+		image          string
+		shouldErr      bool
+		expectNotFound bool
 	}
 
 	bundleSignedImage := "ttl.sh/signed_with_cosign_bundle:latest"
@@ -136,15 +141,17 @@ wE3h/OMa2IqglFFvk8Qh1EX9zr5aASFdRcTKScjrU7uS1y6Z1z3NQe2P+g==
 			opts: VerifierOptions{
 				PublicKeys: []string{wrongPublicKey},
 			},
-			image:     legacySignedImage,
-			shouldErr: true,
+			image:          legacySignedImage,
+			shouldErr:      true,
+			expectNotFound: false,
 		},
 		"public_key_with_unsigned_image": {
 			opts: VerifierOptions{
 				PublicKeys: []string{goodPublicKey},
 			},
-			image:     nonSignedImage,
-			shouldErr: true,
+			image:          nonSignedImage,
+			shouldErr:      true,
+			expectNotFound: true,
 		},
 		"several_public_keys_with_signed_image": {
 			opts: VerifierOptions{
@@ -175,10 +182,54 @@ wE3h/OMa2IqglFFvk8Qh1EX9zr5aASFdRcTKScjrU7uS1y6Z1z3NQe2P+g==
 			err = verifier.Verify(context.Background(), store, ref)
 			if test.shouldErr {
 				require.Error(t, err)
+				if test.expectNotFound {
+					require.ErrorIs(t, err, errdef.ErrNotFound)
+				} else {
+					require.NotErrorIs(t, err, errdef.ErrNotFound)
+				}
 				return
 			}
 
 			require.NoError(t, err)
 		})
 	}
+}
+
+func TestVerifyMultipleBundleReferrers(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	store, err := oci.New(t.TempDir())
+	require.NoError(t, err)
+
+	imageName := "ghcr.io/inspektor-gadget/gadget/double_signed:latest"
+	ref, err := reference.ParseNormalizedNamed(imageName)
+	require.NoError(t, err)
+	ref = reference.TagNameOnly(ref)
+
+	imgDesc, err := oras.PackManifest(ctx, store, oras.PackManifestVersion1_1, "application/vnd.example.image", oras.PackManifestOptions{})
+	require.NoError(t, err)
+	require.NoError(t, store.Tag(ctx, imgDesc, ref.String()))
+
+	for _, id := range []string{"1", "2"} {
+		_, err = oras.PackManifest(ctx, store, oras.PackManifestVersion1_1, helpers.BundleV03MediaType, oras.PackManifestOptions{
+			Subject:             &imgDesc,
+			ManifestAnnotations: map[string]string{"test.id": id},
+		})
+		require.NoError(t, err)
+	}
+
+	publicKey := `
+-----BEGIN PUBLIC KEY-----
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEn6u8dLv8gnPGFEoAeeRXZ9r1QUqu
+vxvpnBNH+Gwent1O0IisyCeEYEeGAOVcmqCLFywoF62CUMZIex/Xw56nfw==
+-----END PUBLIC KEY-----
+`
+	verifier, err := NewVerifier(VerifierOptions{PublicKeys: []string{publicKey}})
+	require.NoError(t, err)
+
+	err = verifier.Verify(ctx, store, ref)
+	require.Error(t, err)
+	require.NotErrorIs(t, err, errdef.ErrNotFound)
+	require.ErrorContains(t, err, "several")
 }

@@ -26,6 +26,7 @@ import (
 	"github.com/distribution/reference"
 	"github.com/sigstore/sigstore/pkg/signature"
 	"oras.land/oras-go/v2"
+	"oras.land/oras-go/v2/errdef"
 
 	"github.com/inspektor-gadget/inspektor-gadget/pkg/signature/helpers"
 	signatureformat "github.com/inspektor-gadget/inspektor-gadget/pkg/signature/verifier/cosign/signature-format"
@@ -84,18 +85,23 @@ func (c *Verifier) Verify(ctx context.Context, imageStore oras.GraphTarget, ref 
 		return fmt.Errorf("getting image digest: %w", err)
 	}
 
-	var errs error
+	var notFoundErrs, verifyErrs []error
 	for _, format := range supportedFormats {
 		sig, payload, rawPayload, err := loadSigningInformation(ctx, imageDigest, imageStore, format)
 		if err != nil {
-			errs = errors.Join(errs, fmt.Errorf("loading %s format: %w", format.Name(), err))
+			wrapped := fmt.Errorf("loading %s format: %w", format.Name(), err)
+			if errors.Is(err, errdef.ErrNotFound) {
+				notFoundErrs = append(notFoundErrs, wrapped)
+			} else {
+				verifyErrs = append(verifyErrs, wrapped)
+			}
 			continue
 		}
 
 		for _, verifier := range c.verifiers {
 			err := verifier.VerifySignature(bytes.NewReader(sig), bytes.NewReader(payload))
 			if err != nil {
-				errs = errors.Join(errs, fmt.Errorf("verifying %s format: %w", format.Name(), err))
+				verifyErrs = append(verifyErrs, fmt.Errorf("verifying %s format: %w", format.Name(), err))
 				continue
 			}
 
@@ -103,7 +109,7 @@ func (c *Verifier) Verify(ctx context.Context, imageStore oras.GraphTarget, ref 
 			// https://github.com/containers/image/blob/main/docs/containers-signature.5.md#the-cryptographic-signature
 			err = format.CheckPayloadImage(rawPayload, imageDigest)
 			if err != nil {
-				errs = errors.Join(errs, fmt.Errorf("checking %s payload image: %w", format.Name(), err))
+				verifyErrs = append(verifyErrs, fmt.Errorf("checking %s payload image: %w", format.Name(), err))
 				break
 			}
 
@@ -111,7 +117,11 @@ func (c *Verifier) Verify(ctx context.Context, imageStore oras.GraphTarget, ref 
 		}
 	}
 
-	return fmt.Errorf("the image was not signed by the provided keys: %w", errs)
+	if len(verifyErrs) > 0 {
+		return fmt.Errorf("the image was not signed by the provided keys: %w", errors.Join(verifyErrs...))
+	}
+
+	return fmt.Errorf("the image was not signed by the provided keys: %w", errors.Join(notFoundErrs...))
 }
 
 func NewVerifier(opts VerifierOptions) (*Verifier, error) {

@@ -21,6 +21,7 @@ import (
 
 	"github.com/distribution/reference"
 	"oras.land/oras-go/v2"
+	"oras.land/oras-go/v2/errdef"
 
 	"github.com/inspektor-gadget/inspektor-gadget/pkg/signature/verifier/cosign"
 	"github.com/inspektor-gadget/inspektor-gadget/pkg/signature/verifier/notation"
@@ -44,17 +45,26 @@ func (v *SignatureVerifier) Verify(ctx context.Context, imageStore oras.GraphTar
 		return errors.New("no verification method available")
 	}
 
-	errs := make([]error, 0)
+	var notFoundErrs, verifyErrs []error
 	for method, verifier := range v.verifiers {
 		err := verifier.Verify(ctx, imageStore, ref)
 		if err == nil {
 			return nil
 		}
 
-		errs = append(errs, fmt.Errorf("verifying with %s: %w", method, err))
+		wrapped := fmt.Errorf("verifying with %s: %w", method, err)
+		if errors.Is(err, errdef.ErrNotFound) {
+			notFoundErrs = append(notFoundErrs, wrapped)
+		} else {
+			verifyErrs = append(verifyErrs, wrapped)
+		}
 	}
 
-	return errors.Join(errs...)
+	if len(verifyErrs) > 0 {
+		return errors.Join(verifyErrs...)
+	}
+
+	return errors.Join(notFoundErrs...)
 }
 
 func NewSignatureVerifier(opts VerifierOptions) (*SignatureVerifier, error) {

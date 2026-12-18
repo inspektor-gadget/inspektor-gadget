@@ -16,9 +16,12 @@ package helpers
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
+	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"oras.land/oras-go/v2"
 	"oras.land/oras-go/v2/errdef"
 	"oras.land/oras-go/v2/registry"
@@ -70,6 +73,26 @@ func FindBundleTag(ctx context.Context, imageStore oras.ReadOnlyGraphTarget, ima
 	return findReferrerTag(ctx, imageStore, imageDigest, BundleV03MediaType)
 }
 
+func hasOCI11Signature(ctx context.Context, imageStore oras.ReadOnlyGraphTarget, tag string) error {
+	_, indexBytes, err := oras.FetchBytes(ctx, imageStore, tag, oras.DefaultFetchBytesOptions)
+	if err != nil {
+		return fmt.Errorf("getting index bytes for %q: %w", tag, err)
+	}
+
+	index := &ocispec.Index{}
+	if err := json.Unmarshal(indexBytes, index); err != nil {
+		return fmt.Errorf("decoding index %q: %w", tag, err)
+	}
+
+	for _, manifest := range index.Manifests {
+		if manifest.ArtifactType == CosignSignatureMediaType || manifest.ArtifactType == NotationSignatureMediatype {
+			return nil
+		}
+	}
+
+	return fmt.Errorf("no OCI 1.1 signature found in index %q: %w", tag, errdef.ErrNotFound)
+}
+
 func FindOCI11SignatureTag(ctx context.Context, imageStore oras.ReadOnlyGraphTarget, imageDigest string) (string, error) {
 	// OCI 1.1 can be used with both notation and cosign, in these two cases this
 	// will store different kind of signature (one for notation and one for
@@ -82,13 +105,28 @@ func FindOCI11SignatureTag(ctx context.Context, imageStore oras.ReadOnlyGraphTar
 	if err == nil {
 		return signingInfoTag, nil
 	}
+	if !errors.Is(err, errdef.ErrNotFound) && !errors.Is(err, errdef.ErrUnsupported) {
+		return "", err
+	}
 
 	signingInfoTag, err = FindNotationSignatureTag(ctx, imageStore, imageDigest)
 	if err == nil {
 		return signingInfoTag, nil
 	}
+	if !errors.Is(err, errdef.ErrNotFound) && !errors.Is(err, errdef.ErrUnsupported) {
+		return "", err
+	}
 
-	return CraftSignatureIndexTag(imageDigest)
+	signingInfoTag, err = CraftSignatureIndexTag(imageDigest)
+	if err != nil {
+		return "", err
+	}
+
+	if err := hasOCI11Signature(ctx, imageStore, signingInfoTag); err != nil {
+		return "", err
+	}
+
+	return signingInfoTag, nil
 }
 
 func FindNotationSignatureTag(ctx context.Context, imageStore oras.ReadOnlyGraphTarget, imageDigest string) (string, error) {
