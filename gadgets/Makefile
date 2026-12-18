@@ -96,6 +96,7 @@ SUDO_ENV_VARS = \
 	GADGET_TAG \
 	TEST_DNS_SERVER_IMAGE \
 	TEST_DNS_CLIENT_IMAGE \
+	TEST_TLS_IMAGE \
 	AWS_ACCESS_KEY_ID \
 	AWS_SECRET_ACCESS_KEY \
 	AWS_SESSION_TOKEN \
@@ -149,6 +150,7 @@ GADGETS ?= \
 	trace_tcp \
 	trace_tcpdrop \
 	trace_tcpretrans \
+	trace_tls \
 	top_blockio \
 	top_cpu_throttle \
 	top_file \

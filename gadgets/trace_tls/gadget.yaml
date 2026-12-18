@@ -1,0 +1,193 @@
+name: trace tls
+description: Trace TLS handshakes and report their cryptographic configuration
+homepageURL: https://inspektor-gadget.io/
+documentationURL: https://www.inspektor-gadget.io/docs/latest/gadgets/trace_tls
+sourceURL: https://github.com/inspektor-gadget/inspektor-gadget/tree/main/gadgets/trace_tls
+datasources:
+  chunks:
+    fields:
+      socket_id:
+        annotations:
+          description: Socket cookie identifying the TCP socket
+      offset:
+        annotations:
+          description: Stream offset of the first data byte in this direction
+      len:
+        annotations:
+          description: Number of valid bytes in data
+      direction:
+        annotations:
+          description: 0 for bytes sent by the socket, 1 for bytes received
+      role:
+        annotations:
+          description: 0 if the socket is the TLS client, 1 if it is the server
+      flags:
+        annotations:
+          description: 1 final marker, 2 chunks were lost before this one, 4 byte cap reached
+      family:
+        annotations:
+          description: Address family of the socket (AF_INET or AF_INET6)
+      data:
+        annotations:
+          description: Captured stream bytes
+          columns.hidden: "true"
+  tls:
+    annotations:
+      description: TLS handshakes
+    fields:
+      timestamp_raw:
+        annotations:
+          description: Boot time of the first captured chunk of the handshake
+          columns.hidden: "true"
+      netns_id:
+        annotations:
+          description: Network namespace inode id of the socket
+          columns.hidden: "true"
+      mntns_id:
+        annotations:
+          template: mntns_id
+          columns.hidden: "true"
+      pid:
+        annotations:
+          template: pid
+      tid:
+        annotations:
+          description: Thread ID
+          columns.hidden: "true"
+      uid:
+        annotations:
+          description: User ID
+          columns.hidden: "true"
+      gid:
+        annotations:
+          description: Group ID
+          columns.hidden: "true"
+      comm:
+        annotations:
+          template: comm
+      client_addr:
+        annotations:
+          description: IP address of the TLS client
+          columns.hidden: "true"
+      server_addr:
+        annotations:
+          description: IP address of the TLS server
+          columns.hidden: "true"
+      client_port:
+        annotations:
+          description: TCP port of the TLS client
+          columns.hidden: "true"
+      server_port:
+        annotations:
+          description: TCP port of the TLS server
+          columns.hidden: "true"
+      role:
+        annotations:
+          description: "Side of the TLS connection the observed socket plays: client or server"
+      sni:
+        annotations:
+          description: Server name requested in the ClientHello
+      alpn:
+        annotations:
+          description: ALPN protocols offered in the ClientHello, comma-separated
+          columns.hidden: "true"
+      client_legacy_version:
+        annotations:
+          description: legacy_version of the ClientHello
+          columns.hidden: "true"
+      client_supported_versions:
+        annotations:
+          description: Versions offered in the supported_versions extension
+          columns.hidden: "true"
+      client_cipher_suites:
+        annotations:
+          description: Cipher suites offered by the client
+          columns.hidden: "true"
+      client_supported_groups:
+        annotations:
+          description: Key exchange groups offered by the client
+          columns.hidden: "true"
+      client_key_share_groups:
+        annotations:
+          description: Groups with a key share in the ClientHello
+          columns.hidden: "true"
+      client_signature_algorithms:
+        annotations:
+          description: Signature algorithms offered by the client
+          columns.hidden: "true"
+      client_signature_algorithms_cert:
+        annotations:
+          description: Signature algorithms the client accepts in certificates
+          columns.hidden: "true"
+      ech_present:
+        annotations:
+          description: Whether the ClientHello carries Encrypted Client Hello
+          columns.hidden: "true"
+      version:
+        annotations:
+          description: Negotiated TLS version
+      cipher_suite:
+        annotations:
+          description: Negotiated cipher suite
+      key_exchange_group:
+        annotations:
+          description: Negotiated key exchange group
+      hello_retry_request:
+        annotations:
+          description: Whether the server sent a HelloRetryRequest
+          columns.hidden: "true"
+      hrr_requested_group:
+        annotations:
+          description: Group requested by the HelloRetryRequest
+          columns.hidden: "true"
+      resumed:
+        annotations:
+          description: Whether the session was resumed
+          columns.hidden: "true"
+      cert_visibility:
+        annotations:
+          description: "Whether the server certificates were visible: plaintext, encrypted_tls13, not_sent_resumed or not_observed"
+      certificates:
+        annotations:
+          description: Server certificate chain as a JSON array, leaf first
+          columns.hidden: "true"
+      leaf_pubkey_alg:
+        annotations:
+          description: Public key algorithm of the leaf certificate
+          columns.hidden: "true"
+      leaf_key_size:
+        annotations:
+          description: Key size of the leaf certificate in bits (curve size for elliptic curve keys)
+          columns.hidden: "true"
+      leaf_sig_alg:
+        annotations:
+          description: Signature algorithm of the leaf certificate
+          columns.hidden: "true"
+      pq_key_exchange:
+        annotations:
+          description: Whether the negotiated key exchange is post-quantum
+      complete:
+        annotations:
+          description: Whether the handshake was fully observed
+          columns.hidden: "true"
+      incomplete_reason:
+        annotations:
+          description: Why the handshake was not fully observed
+          columns.hidden: "true"
+params:
+  ebpf:
+    max_bytes:
+      key: max-bytes-per-flow
+      defaultValue: "32768"
+      description: Maximum number of bytes captured per socket and direction (at most 65536, larger values are clamped)
+  wasm:
+    include-raw-certificates:
+      key: include-raw-certificates
+      defaultValue: "true"
+      typeHint: bool
+      description: Include the DER encoding of the certificates in the certificates field
+    flow-timeout:
+      key: flow-timeout
+      defaultValue: "10s"
+      typeHint: duration
+      description: Report an incomplete handshake after this time without new data
