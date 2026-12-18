@@ -15,10 +15,7 @@
 package tests
 
 import (
-	"fmt"
 	"testing"
-
-	"github.com/stretchr/testify/require"
 
 	gadgettesting "github.com/inspektor-gadget/inspektor-gadget/gadgets/testing"
 	igtesting "github.com/inspektor-gadget/inspektor-gadget/pkg/testing"
@@ -27,6 +24,30 @@ import (
 	"github.com/inspektor-gadget/inspektor-gadget/pkg/testing/match"
 	"github.com/inspektor-gadget/inspektor-gadget/pkg/testing/utils"
 )
+
+// Drop traffic to the loopback listener until ss reports a retransmitted SYN.
+const loopbackRetransmission = `exec timeout 20 /bin/sh -e <<'RETRANSMIT'
+printf 'ok\n' > /tmp/index.html
+httpd -p 127.0.0.1:18080 -h /tmp
+test -n "$(ss -Hlnt '( sport = :18080 )')" || { echo "HTTP listener did not start" >&2; exit 1; }
+tc qdisc add dev lo clsact
+tc filter add dev lo egress protocol ip u32 \
+	match ip protocol 6 0xff match ip dport 18080 0xffff action drop
+wget --no-proxy --timeout=15 --tries=1 -O /dev/null http://127.0.0.1:18080/ &
+client=$!
+for i in $(seq 1 8); do
+	if ss -Hnti state syn-sent '( dport = :18080 )' | grep -Eq 'retrans:[0-9]+/[1-9][0-9]*'; then
+		tc qdisc del dev lo clsact
+		wait "$client"
+		echo 'SYN retransmission confirmed'
+		exit 0
+	fi
+	sleep 1
+done
+echo 'Fixture did not generate a SYN retransmission' >&2
+exit 1
+RETRANSMIT
+`
 
 type traceTCPretransEvent struct {
 	utils.CommonData
@@ -44,63 +65,40 @@ func TestTraceTCPretrans(t *testing.T) {
 	gadgettesting.RequireEnvironmentVariables(t)
 	utils.InitTest(t)
 
-	if utils.CurrentTestComponent == utils.KubectlGadgetTestComponent {
-		t.Skip("Skipping test as K8s doesn't support privileged containers")
-	} else if utils.CurrentTestComponent == utils.IgLocalTestComponent && utils.Runtime == "containerd" {
-		t.Skip("Skipping test as containerd test utils can't use the network")
+	// Run ig directly and use a privileged Docker container to inject packet loss.
+	if utils.CurrentTestComponent != utils.IgLocalTestComponent || utils.Runtime != "docker" {
+		t.Skip("The retransmission fixture requires local Docker")
 	}
 
-	containerFactory, err := containers.NewContainerFactory(utils.Runtime)
-	require.NoError(t, err, "new container factory")
-	containerName := "test-trace-tcpretrans"
-	containerImage := gadgettesting.NetworkMultitoolImage
-
-	var ns string
-	// run the container with privileged mode to be able to use tc command
-	containerOpts := []containers.ContainerOption{containers.WithContainerImage(containerImage), containers.WithPrivileged()}
-
-	if utils.CurrentTestComponent == utils.KubectlGadgetTestComponent {
-		ns = utils.GenerateTestNamespaceName(t, "test-trace-tcpretrans")
-		containerOpts = append(containerOpts, containers.WithContainerNamespace(ns))
-	}
-	// for testing purpose drop 30% of packets and wget 1.1.1.1 every 0.1 seconds
-	cmds := "tc qdisc add dev eth0 root netem drop 30% && while true; do wget --no-check-certificate -q -O /dev/null https://1.1.1.1; sleep 0.1; done"
-	testContainer := containerFactory.NewContainer(
+	const containerName = "test-trace-tcpretrans"
+	const containerImage = gadgettesting.NetworkMultitoolImage
+	testContainer := (&containers.DockerManager{}).NewContainer(
 		containerName,
-		cmds,
-		containerOpts...,
+		loopbackRetransmission,
+		containers.WithContainerImage(containerImage),
+		containers.WithPrivileged(),
+		containers.WithExpectedExitCode(0),
 	)
-	testContainer.Start(t)
-	t.Cleanup(func() {
-		testContainer.Stop(t)
-	})
-	var runnerOpts []igrunner.Option
-	var testingOpts []igtesting.Option
-	commonDataOpts := []utils.CommonDataOption{utils.WithContainerImageName(containerImage), utils.WithContainerID(testContainer.ID())}
-
-	switch utils.CurrentTestComponent {
-	case utils.IgLocalTestComponent:
-		runnerOpts = append(runnerOpts, igrunner.WithFlags(fmt.Sprintf("-r=%s", utils.Runtime), "--timeout=5"))
-	case utils.KubectlGadgetTestComponent:
-		runnerOpts = append(runnerOpts, igrunner.WithFlags(fmt.Sprintf("-n=%s", ns), "--timeout=5"))
-		testingOpts = append(testingOpts, igtesting.WithCbBeforeCleanup(utils.PrintLogsFn(ns)))
-		commonDataOpts = append(commonDataOpts, utils.WithK8sNamespace(ns))
-	}
-	runnerOpts = append(runnerOpts, igrunner.WithValidateOutput(
-		func(t *testing.T, output string) {
+	traceTCPCmd := igrunner.New("trace_tcpretrans",
+		igrunner.WithFlags("-r=docker", "--containername="+containerName),
+		igrunner.WithStartAndStop(),
+		igrunner.WithValidateOutput(func(t *testing.T, output string) {
+			if t.Failed() {
+				return
+			}
 			expectedEntries := &traceTCPretransEvent{
-				CommonData: utils.BuildCommonData(containerName, commonDataOpts...),
+				CommonData: utils.BuildCommonData(containerName, utils.WithContainerImageName(containerImage), utils.WithContainerID(testContainer.ID())),
 				Proc:       utils.BuildProc("wget", 0, 0),
 				Src: utils.L4Endpoint{
-					Addr:    utils.NormalizedStr,
+					Addr:    "127.0.0.1",
 					Version: 4,
 					Port:    utils.NormalizedInt,
 					Proto:   "TCP",
 				},
 				Dst: utils.L4Endpoint{
-					Addr:    utils.NormalizedStr,
+					Addr:    "127.0.0.1",
 					Version: 4,
-					Port:    443,
+					Port:    18080,
 					Proto:   "TCP",
 				},
 				Type: "RETRANS",
@@ -109,30 +107,16 @@ func TestTraceTCPretrans(t *testing.T) {
 				NetNs:     utils.NormalizedInt,
 			}
 
-			if utils.CurrentTestComponent == utils.KubectlGadgetTestComponent {
-				expectedEntries.Src.K8s = utils.K8s{
-					Kind: "raw",
-				}
-				expectedEntries.Dst.K8s = expectedEntries.Src.K8s
-			}
-
 			normalize := func(e *traceTCPretransEvent) {
 				utils.NormalizeCommonData(&e.CommonData)
 				utils.NormalizeString(&e.Timestamp)
 				utils.NormalizeInt(&e.NetNs)
 				utils.NormalizeProc(&e.Proc)
-				utils.NormalizeString(&e.Src.Addr)
 				utils.NormalizeInt(&e.Src.Port)
-
-				if e.Dst.Addr != "1.1.1.1" && e.Dst.Addr != "1.0.0.1" {
-					t.Fatalf("unexpected destination address: %s", e.Dst.Addr)
-				}
-				utils.NormalizeString(&e.Dst.Addr)
 			}
 			match.MatchEntries(t, match.JSONMultiObjectMode, output, normalize, expectedEntries)
-		},
-	))
-	traceTCPCmd := igrunner.New("trace_tcpretrans", runnerOpts...)
+		}),
+	)
 
-	igtesting.RunTestSteps([]igtesting.TestStep{traceTCPCmd}, t, testingOpts...)
+	igtesting.RunTestSteps([]igtesting.TestStep{traceTCPCmd, testContainer}, t)
 }
