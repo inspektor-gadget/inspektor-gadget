@@ -31,6 +31,7 @@ import (
 	"github.com/inspektor-gadget/inspektor-gadget/pkg/config"
 	gadgetservice "github.com/inspektor-gadget/inspektor-gadget/pkg/gadget-service"
 	"github.com/inspektor-gadget/inspektor-gadget/pkg/gadget-service/api"
+	"github.com/inspektor-gadget/inspektor-gadget/pkg/gadget-service/catalog"
 	instancemanager "github.com/inspektor-gadget/inspektor-gadget/pkg/gadget-service/instance-manager"
 	filestore "github.com/inspektor-gadget/inspektor-gadget/pkg/gadget-service/store/file-store"
 	"github.com/inspektor-gadget/inspektor-gadget/pkg/runtime"
@@ -202,9 +203,10 @@ All these options should be set at the same time to enable TLS connection`,
 		service.SetInstanceManager(mgr)
 
 		return service.Run(gadgetservice.RunConfig{
-			SocketType: socketType,
-			SocketPath: socketPath,
-			SocketGID:  gid,
+			SocketType:      socketType,
+			SocketPath:      socketPath,
+			SocketGID:       gid,
+			CatalogProvider: catalog.NewConfigProvider(config.Config),
 		}, options...)
 	}
 

@@ -119,6 +119,7 @@ func main() {
 	rootCmd.AddCommand(common.NewLogoutCmd())
 	rootCmd.AddCommand(common.NewRunCommand(rootCmd, runtime, hiddenColumnTags, common.CommandModeRun))
 	rootCmd.AddCommand(common.NewConfigCmd(runtime, rootFlags))
+	common.AddCatalogCommands(rootCmd, common.LocalCatalog{})
 
 	pprofAddr, _ := rootCmd.PersistentFlags().GetString("pprof-addr")
 	if pprofAddr != "" {
