@@ -61,16 +61,11 @@ func main() {
 	common.AddConfigFlag(rootCmd)
 	common.AddVerboseFlag(rootCmd)
 
-	// Some commands don't need the gadget namespace. Run then before to avoid
-	// printing warnings about gadget namespace not found.
-	needGadgetNamespace := true
 	isHelp := len(os.Args) == 1
 
 	// Need to loop through all arguments to skip flags...
 	for _, arg := range os.Args[1:] {
 		switch arg {
-		case "completion", "deploy", "version":
-			needGadgetNamespace = false
 		case "--help", "-h", "help":
 			isHelp = true
 		}
@@ -95,6 +90,8 @@ func main() {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
 	}
+
+	needGadgetNamespace, checkServerVersion := startupChecks(rootCmd)
 
 	// ensure that the runtime flags are set from the config file
 	if err = common.InitConfig(rootFlags); err != nil {
@@ -147,11 +144,13 @@ func main() {
 		}
 	}
 
-	info, err := grpcRuntime.GetInfo()
-	if err != nil {
-		log.Warnf("Failed to load deploy info: %s", err)
-	} else if err := commonutils.CheckServerVersionSkew(info.ServerVersion); err != nil {
-		log.Warn(err.Error())
+	if checkServerVersion {
+		info, err := grpcRuntime.GetInfo()
+		if err != nil {
+			log.Warnf("Failed to load deploy info: %s", err)
+		} else if err := commonutils.CheckServerVersionSkew(info.ServerVersion); err != nil {
+			log.Warn(err.Error())
+		}
 	}
 
 	// add image subcommands to be added, for now only inspect is supported
@@ -162,6 +161,7 @@ func main() {
 	hiddenColumnTags := []string{"runtime"}
 
 	common.AddInstanceCommands(rootCmd, grpcRuntime)
+	common.AddCatalogCommands(rootCmd, grpcRuntime)
 
 	rootCmd.AddCommand(common.NewRunCommand(rootCmd, grpcRuntime, hiddenColumnTags, common.CommandModeRun))
 	rootCmd.AddCommand(common.NewRunCommand(rootCmd, grpcRuntime, hiddenColumnTags, common.CommandModeAttach))
@@ -171,4 +171,20 @@ func main() {
 	if err := rootCmd.Execute(); err != nil {
 		os.Exit(1)
 	}
+}
+
+// startupChecks decides which startup checks are needed for the top-level
+// command. It must be called after ParseEarlyFlags() so that root flags and
+// their values are not mistaken for the command, and arguments of the command
+// (e.g. a search term) are not mistaken for another top-level command.
+func startupChecks(cmd *cobra.Command) (needGadgetNamespace, checkServerVersion bool) {
+	switch cmd.Flags().Arg(0) {
+	case "completion", "deploy", "version":
+		// Some commands don't need the gadget namespace. Run them before to
+		// avoid printing warnings about gadget namespace not found.
+		return false, true
+	case "catalog":
+		return true, false
+	}
+	return true, true
 }
