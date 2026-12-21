@@ -39,12 +39,22 @@ func TestCatalogRPC(t *testing.T) {
 		legacy      bool
 		code        codes.Code
 		errorText   string
+		req         *api.GetCatalogRequest
 		wantGadgets []string
+		wantTotal   uint32
 	}{
 		{
 			name:        "configured catalog",
 			config:      "catalog: [{gadget: trace_open}, {gadget: trace_dns, description: DNS lookups, tags: [dns]}]",
 			wantGadgets: []string{"trace_open", "trace_dns"},
+			wantTotal:   2,
+		},
+		{
+			name:        "filtered on the server",
+			config:      "catalog: [{gadget: trace_open}, {gadget: trace_dns, description: DNS lookups, tags: [dns]}]",
+			req:         &api.GetCatalogRequest{Query: "LOOKUP", Tags: []string{"DNS"}},
+			wantGadgets: []string{"trace_dns"},
+			wantTotal:   2,
 		},
 		{
 			name: "empty catalog",
@@ -89,21 +99,26 @@ func TestCatalogRPC(t *testing.T) {
 			require.NoError(t, params.Set(grpcruntime.ParamRemoteAddress, "tcp://"+listener.Addr().String()))
 			require.NoError(t, runtime.Init(params))
 
-			gadgets, err := runtime.GetCatalog(t.Context())
+			req := tt.req
+			if req == nil {
+				req = &api.GetCatalogRequest{}
+			}
+			res, err := runtime.GetCatalog(t.Context(), req)
 			require.Equal(t, tt.code, status.Code(err))
 			if tt.errorText != "" {
 				require.ErrorContains(t, err, tt.errorText)
 				return
 			}
+			require.Equal(t, tt.wantTotal, res.GetTotal())
 			var names []string
-			for _, gadget := range gadgets {
+			for _, gadget := range res.GetGadgets() {
 				names = append(names, gadget.GetGadget())
+				if gadget.GetGadget() == "trace_dns" {
+					require.Equal(t, "DNS lookups", gadget.GetDescription())
+					require.Equal(t, []string{"dns"}, gadget.GetTags())
+				}
 			}
 			require.Equal(t, tt.wantGadgets, names)
-			if len(gadgets) > 0 {
-				require.Equal(t, "DNS lookups", gadgets[1].GetDescription())
-				require.Equal(t, []string{"dns"}, gadgets[1].GetTags())
-			}
 		})
 	}
 }

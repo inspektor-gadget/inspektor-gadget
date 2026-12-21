@@ -93,7 +93,9 @@ the catalog if your deployment did not roll them out automatically.
 Use `ig catalog list` on a Linux host, `kubectl gadget catalog list` on
 Kubernetes, or point `gadgetctl` at an `ig daemon` or Gadget server using its
 regular `--remote-address` connection option. Remote clients query one server
-because the catalog is shared across the deployment. An older server that does
+because the catalog is shared across the deployment. Searching and tag
+filtering happen on the server, so other gRPC clients get the same results by
+setting `query` and `tags` in `GetCatalogRequest`. An older server that does
 not implement the catalog RPC reports that discovery is unsupported.
 
 <Tabs groupId="env">
@@ -161,8 +163,8 @@ trace_dns          trace,dns          Trace DNS requests and responses
 ### Filtering by Tags
 
 Use the `--tags` flag to only show Gadgets that have **all** of the given tags
-(comma-separated). Tags must match exactly. You can combine `--tags` with a
-search term:
+(comma-separated). Each tag must match a whole tag, ignoring case. You can
+combine `--tags` with a search term:
 
 <Tabs groupId="env">
     <TabItem value="ig" label="ig">

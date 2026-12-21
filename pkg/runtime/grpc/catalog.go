@@ -25,9 +25,10 @@ import (
 	"github.com/inspektor-gadget/inspektor-gadget/pkg/gadget-service/api"
 )
 
-// GetCatalog returns the server-side curated catalog of gadgets. The catalog is
-// shared across the deployment, so only one target is queried.
-func (r *Runtime) GetCatalog(ctx context.Context) ([]*api.CatalogGadget, error) {
+// GetCatalog returns the server-side curated catalog of gadgets, filtered by
+// the server according to req. The catalog is shared across the deployment,
+// so only one target is queried.
+func (r *Runtime) GetCatalog(ctx context.Context, req *api.GetCatalogRequest) (*api.GetCatalogResponse, error) {
 	timeout := time.Second * time.Duration(r.globalParams.Get(ParamConnectionTimeout).AsUint16())
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -38,12 +39,12 @@ func (r *Runtime) GetCatalog(ctx context.Context) ([]*api.CatalogGadget, error) 
 	}
 	defer conn.Close()
 
-	res, err := api.NewGadgetCatalogManagerClient(conn).GetCatalog(ctx, &api.GetCatalogRequest{})
+	res, err := api.NewGadgetCatalogManagerClient(conn).GetCatalog(ctx, req)
 	if status.Code(err) == codes.Unimplemented {
 		return nil, fmt.Errorf("the server does not support gadget catalog discovery: %w", err)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("getting catalog: %w", err)
 	}
-	return res.GetGadgets(), nil
+	return res, nil
 }

@@ -35,9 +35,10 @@ type catalogGadget struct {
 	cg *api.CatalogGadget
 }
 
-// CatalogLister returns the gadgets that a client can discover.
+// CatalogLister answers catalog requests. Listers apply the request's filters
+// so that every client gets the same results.
 type CatalogLister interface {
-	GetCatalog(context.Context) ([]*api.CatalogGadget, error)
+	GetCatalog(context.Context, *api.GetCatalogRequest) (*api.GetCatalogResponse, error)
 }
 
 // emptyCatalogHinter lets a lister explain where an empty catalog comes from.
@@ -48,13 +49,13 @@ type emptyCatalogHinter interface {
 // LocalCatalog lists the catalog from the local configuration file.
 type LocalCatalog struct{}
 
-func (LocalCatalog) GetCatalog(ctx context.Context) ([]*api.CatalogGadget, error) {
+func (LocalCatalog) GetCatalog(ctx context.Context, req *api.GetCatalogRequest) (*api.GetCatalogResponse, error) {
 	// Read config.Config at run time because --config replaces it after startup.
 	entries, err := catalog.NewConfigProvider(config.Config).List(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("reading catalog from config: %w", err)
 	}
-	return catalog.ToAPI(entries), nil
+	return catalog.Response(entries, req), nil
 }
 
 func (LocalCatalog) EmptyCatalogHint() string {
@@ -83,7 +84,8 @@ func AddCatalogCommands(rootCmd *cobra.Command, lister CatalogLister) {
 		Long: `List gadgets available in the catalog.
 
 If QUERY is given, only show gadgets whose name, description or tags contain
-it (case-insensitive).`,
+it. With --tags, only show gadgets that have all of the given tags. Both ignore
+case and are applied by the server, so every client gets the same results.`,
 		Example: fmt.Sprintf(`  # Search for DNS-related gadgets
   %[1]s catalog list dns
 
@@ -96,11 +98,11 @@ it (case-insensitive).`,
 			if len(args) == 1 {
 				query = args[0]
 			}
-			gadgets, err := lister.GetCatalog(cmd.Context())
+			res, err := lister.GetCatalog(cmd.Context(), &api.GetCatalogRequest{Query: query, Tags: tags})
 			if err != nil {
 				return err
 			}
-			if len(gadgets) == 0 {
+			if res.GetTotal() == 0 {
 				hint := remoteEmptyCatalogHint
 				if h, ok := lister.(emptyCatalogHinter); ok {
 					hint = h.EmptyCatalogHint()
@@ -108,7 +110,7 @@ it (case-insensitive).`,
 				fmt.Fprintln(cmd.ErrOrStderr(), hint)
 				return nil
 			}
-			gadgets = filterCatalogByQuery(filterCatalogByTags(gadgets, tags), query)
+			gadgets := res.GetGadgets()
 			if len(gadgets) == 0 {
 				fmt.Fprintln(cmd.ErrOrStderr(), noCatalogMatch(query, tags))
 				return nil
@@ -120,7 +122,7 @@ it (case-insensitive).`,
 		},
 	}
 	listCmd.Flags().StringSliceVar(&tags, "tags", nil,
-		"Only show gadgets that have all of the given tags (comma-separated)")
+		"Only show gadgets that have all of the given tags, ignoring case (comma-separated)")
 	catalogCmd.AddCommand(listCmd)
 
 	rootCmd.AddCommand(catalogCmd)
@@ -164,50 +166,6 @@ func writeCatalogTable(out io.Writer, gadgets []*api.CatalogGadget) error {
 		return fmt.Errorf("writing catalog: %w", err)
 	}
 	return nil
-}
-
-// filterCatalogByTags returns the gadgets that contain all of the requested
-// tags. When no tags are requested, all gadgets are returned.
-func filterCatalogByTags(gadgets []*api.CatalogGadget, tags []string) []*api.CatalogGadget {
-	if len(tags) == 0 {
-		return gadgets
-	}
-
-	filtered := make([]*api.CatalogGadget, 0, len(gadgets))
-	for _, gadget := range gadgets {
-		if hasAllTags(gadget.GetTags(), tags) {
-			filtered = append(filtered, gadget)
-		}
-	}
-	return filtered
-}
-
-func hasAllTags(gadgetTags, wantTags []string) bool {
-	for _, want := range wantTags {
-		if !slices.Contains(gadgetTags, want) {
-			return false
-		}
-	}
-	return true
-}
-
-// filterCatalogByQuery returns the gadgets whose name, description or tags
-// contain query, ignoring case. An empty query returns all gadgets.
-func filterCatalogByQuery(gadgets []*api.CatalogGadget, query string) []*api.CatalogGadget {
-	query = strings.ToLower(strings.TrimSpace(query))
-	if query == "" {
-		return gadgets
-	}
-
-	contains := func(s string) bool { return strings.Contains(strings.ToLower(s), query) }
-	filtered := make([]*api.CatalogGadget, 0, len(gadgets))
-	for _, gadget := range gadgets {
-		if contains(gadget.GetGadget()) || contains(gadget.GetDescription()) ||
-			slices.ContainsFunc(gadget.GetTags(), contains) {
-			filtered = append(filtered, gadget)
-		}
-	}
-	return filtered
 }
 
 func noCatalogMatch(query string, tags []string) string {
