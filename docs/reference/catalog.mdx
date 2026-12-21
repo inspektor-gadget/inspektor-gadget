@@ -1,0 +1,162 @@
+---
+title: 'Gadget Catalog'
+sidebar_position: 320
+description: How to curate and discover a server-side catalog of Gadgets
+---
+
+import Tabs from '@theme/Tabs';
+import TabItem from '@theme/TabItem';
+
+The Gadget Catalog lets administrators curate a list of Gadgets that users can
+discover. Each entry has a runnable Gadget reference, an optional description,
+and optional tags. Kubernetes deployments ship a list of the official Gadgets;
+`ig` and `ig daemon` list only the entries you configure.
+
+The catalog is **discovery-only**: it does not restrict which Gadgets can run
+(see [Restricting Gadgets](./restricting-gadgets.mdx) for that) and it does not
+run anything itself. It simply gives users a curated, searchable list of Gadgets
+that are relevant for a given deployment.
+
+## Configuring the Catalog
+
+Add entries through the `catalog` key in the
+[configuration file](./configuration.md). On Kubernetes, they extend the official
+catalog. If a custom entry uses the exact same `gadget` reference as an official
+entry, it replaces that entry, including its description and tags. Each entry
+supports the following fields:
+
+- `gadget` (required): the Gadget's short name / image reference (e.g.
+  `trace_open`).
+- `description`: a short description of what the Gadget does.
+- `tags`: a list of opaque strings used for filtering.
+
+```yaml
+catalog:
+  - gadget: registry.example.com/gadgets/custom-trace:v1
+    description: Trace custom application events
+    tags:
+      - trace
+  - gadget: trace_dns
+    description: Trace DNS requests and responses
+    tags:
+      - network
+      - dns
+      - trace
+```
+
+The catalog is read from configuration; no images are fetched. When no catalog
+is configured, `catalog list` says so and points to where to add entries.
+
+### On Linux hosts (`ig` and `ig daemon`)
+
+Add the `catalog` key to the `ig` configuration file (`~/.ig/config.yaml` by
+default, or the file passed with `--config`). `ig catalog list` reads it
+locally. `ig daemon` reads it at startup and serves it to `gadgetctl`; restart
+the daemon after changing it. No official list is included.
+
+### On Kubernetes (`kubectl gadget deploy`)
+
+Pass the YAML above with `--daemon-config` to extend the official catalog. To
+show only custom entries, also set `default-catalog: []` in that file. Leave
+`catalog` unset or empty alongside `default-catalog: []` to show no entries.
+
+### On Kubernetes (Helm)
+
+When deploying with Helm, the chart ships a **generated default catalog** of the
+official Gadgets (`charts/gadget/files/catalog.yaml`, produced by `make
+generate-catalog`). Set `config.catalog` to add to that list. To show only custom
+entries, also set `config.defaultCatalog: false`. If you disable the defaults and
+leave `config.catalog` empty, the catalog lists no entries.
+
+```yaml
+config:
+  catalog:
+    - gadget: registry.example.com/gadgets/custom-trace:v1
+      description: Trace custom application events
+      tags:
+        - trace
+  # Uncomment to show only custom entries:
+  # defaultCatalog: false
+```
+
+:::note
+The default catalog file is generated from the Gadgets' metadata
+(`gadgets/*/gadget.yaml`) by `make generate-catalog`. Tags come from the Gadget
+name (split on `_`), its category, and any explicitly declared tags.
+:::
+
+The Gadget pods read the configuration at startup. Restart them after updating
+the catalog if your deployment did not roll them out automatically.
+
+## Listing the Catalog
+
+Use `ig catalog list` on a Linux host, `kubectl gadget catalog list` on
+Kubernetes, or point `gadgetctl` at an `ig daemon` or Gadget server using its
+regular `--remote-address` connection option. Remote clients query one server
+because the catalog is shared across the deployment. An older server that does
+not implement the catalog RPC reports that discovery is unsupported.
+
+<Tabs groupId="env">
+    <TabItem value="ig" label="ig">
+
+```bash
+$ ig catalog list
+GADGET             TAGS               DESCRIPTION
+trace_dns          trace,dns          Trace DNS requests and responses
+trace_open         trace,open         Trace open() system calls
+```
+    </TabItem>
+    <TabItem value="gadgetctl" label="gadgetctl">
+
+```bash
+$ gadgetctl --remote-address tcp://gadget.example.com:1234 catalog list
+GADGET             TAGS               DESCRIPTION
+trace_dns          trace,dns          Trace DNS requests and responses
+trace_open         trace,open         Trace open() system calls
+```
+    </TabItem>
+    <TabItem value="kubectl-gadget" label="kubectl-gadget">
+
+```bash
+$ kubectl gadget catalog list
+GADGET             TAGS               DESCRIPTION
+trace_dns          trace,dns          Trace DNS requests and responses
+trace_open         trace,open         Trace open() system calls
+```
+    </TabItem>
+</Tabs>
+
+### Filtering by Tags
+
+Use the `--tags` flag to only show Gadgets that have **all** of the given tags
+(comma-separated):
+
+<Tabs groupId="env">
+    <TabItem value="ig" label="ig">
+
+```bash
+$ ig catalog list --tags trace,dns
+GADGET             TAGS               DESCRIPTION
+trace_dns          trace,dns          Trace DNS requests and responses
+```
+    </TabItem>
+    <TabItem value="gadgetctl" label="gadgetctl">
+
+```bash
+$ gadgetctl --remote-address tcp://gadget.example.com:1234 catalog list --tags trace,dns
+GADGET             TAGS               DESCRIPTION
+trace_dns          trace,dns          Trace DNS requests and responses
+```
+    </TabItem>
+    <TabItem value="kubectl-gadget" label="kubectl-gadget">
+
+```bash
+$ kubectl gadget catalog list --tags trace,dns
+GADGET             TAGS               DESCRIPTION
+trace_dns          trace,dns          Trace DNS requests and responses
+```
+    </TabItem>
+</Tabs>
+
+Once you find a Gadget of interest, run it as usual with the `run` command, e.g.
+`kubectl gadget run trace_dns:latest`.
