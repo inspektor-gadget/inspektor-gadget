@@ -29,10 +29,10 @@ type catalogService struct {
 	provider catalog.Provider
 }
 
-func (s *catalogService) GetCatalog(ctx context.Context, _ *api.GetCatalogRequest) (*api.GetCatalogResponse, error) {
+func (s *catalogService) GetCatalog(ctx context.Context, req *api.GetCatalogRequest) (*api.GetCatalogResponse, error) {
 	entries, err := s.provider.List(ctx)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "listing catalog: %v", err)
 	}
-	return &api.GetCatalogResponse{Gadgets: catalog.ToAPI(entries)}, nil
+	return catalog.Response(entries, req), nil
 }

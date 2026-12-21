@@ -314,10 +314,22 @@ message CatalogGadget {
   repeated string tags = 3;
 }
 
-message GetCatalogRequest {}
+message GetCatalogRequest {
+  // query, if set, only returns gadgets whose name, description or tags
+  // contain it, ignoring case
+  string query = 1;
+
+  // tags, if set, only returns gadgets that have all of them, ignoring case
+  repeated string tags = 2;
+}
 
 message GetCatalogResponse {
+  // gadgets are the catalog entries that match the request
   repeated CatalogGadget gadgets = 1;
+
+  // total is the number of entries in the catalog before filtering, so that
+  // clients can tell an empty catalog from a filter without matches
+  uint32 total = 2;
 }
 
 message StatusResponse {

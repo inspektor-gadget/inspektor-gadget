@@ -1963,7 +1963,12 @@ func (x *CatalogGadget) GetTags() []string {
 }
 
 type GetCatalogRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// query, if set, only returns gadgets whose name, description or tags
+	// contain it, ignoring case
+	Query string `protobuf:"bytes,1,opt,name=query,proto3" json:"query,omitempty"`
+	// tags, if set, only returns gadgets that have all of them, ignoring case
+	Tags          []string `protobuf:"bytes,2,rep,name=tags,proto3" json:"tags,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1998,9 +2003,27 @@ func (*GetCatalogRequest) Descriptor() ([]byte, []int) {
 	return file_api_api_proto_rawDescGZIP(), []int{26}
 }
 
+func (x *GetCatalogRequest) GetQuery() string {
+	if x != nil {
+		return x.Query
+	}
+	return ""
+}
+
+func (x *GetCatalogRequest) GetTags() []string {
+	if x != nil {
+		return x.Tags
+	}
+	return nil
+}
+
 type GetCatalogResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Gadgets       []*CatalogGadget       `protobuf:"bytes,1,rep,name=gadgets,proto3" json:"gadgets,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// gadgets are the catalog entries that match the request
+	Gadgets []*CatalogGadget `protobuf:"bytes,1,rep,name=gadgets,proto3" json:"gadgets,omitempty"`
+	// total is the number of entries in the catalog before filtering, so that
+	// clients can tell an empty catalog from a filter without matches
+	Total         uint32 `protobuf:"varint,2,opt,name=total,proto3" json:"total,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2040,6 +2063,13 @@ func (x *GetCatalogResponse) GetGadgets() []*CatalogGadget {
 		return x.Gadgets
 	}
 	return nil
+}
+
+func (x *GetCatalogResponse) GetTotal() uint32 {
+	if x != nil {
+		return x.Total
+	}
+	return 0
 }
 
 type StatusResponse struct {
@@ -2250,10 +2280,13 @@ const file_api_api_proto_rawDesc = "" +
 	"\rCatalogGadget\x12\x16\n" +
 	"\x06gadget\x18\x01 \x01(\tR\x06gadget\x12 \n" +
 	"\vdescription\x18\x02 \x01(\tR\vdescription\x12\x12\n" +
-	"\x04tags\x18\x03 \x03(\tR\x04tags\"\x13\n" +
-	"\x11GetCatalogRequest\"B\n" +
+	"\x04tags\x18\x03 \x03(\tR\x04tags\"=\n" +
+	"\x11GetCatalogRequest\x12\x14\n" +
+	"\x05query\x18\x01 \x01(\tR\x05query\x12\x12\n" +
+	"\x04tags\x18\x02 \x03(\tR\x04tags\"X\n" +
 	"\x12GetCatalogResponse\x12,\n" +
-	"\agadgets\x18\x01 \x03(\v2\x12.api.CatalogGadgetR\agadgets\"B\n" +
+	"\agadgets\x18\x01 \x03(\v2\x12.api.CatalogGadgetR\agadgets\x12\x14\n" +
+	"\x05total\x18\x02 \x01(\rR\x05total\"B\n" +
 	"\x0eStatusResponse\x12\x16\n" +
 	"\x06result\x18\x01 \x01(\x05R\x06result\x12\x18\n" +
 	"\amessage\x18\x02 \x01(\tR\amessage*\xb5\x01\n" +
