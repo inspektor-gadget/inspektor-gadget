@@ -15,7 +15,10 @@
 package tests
 
 import (
+	"bytes"
 	"fmt"
+	"os/exec"
+	"strings"
 	"testing"
 	"time"
 
@@ -80,7 +83,15 @@ func TestSnapshotSocket(t *testing.T) {
 	case utils.IgLocalTestComponent:
 		runnerOpts = append(runnerOpts, igrunner.WithFlags(fmt.Sprintf("-r=%s", utils.Runtime), timeoutParam))
 	case utils.KubectlGadgetTestComponent:
-		runnerOpts = append(runnerOpts, igrunner.WithFlags(fmt.Sprintf("-n=%s", ns), timeoutParam, "--verbose"))
+		// This test checks the workload's snapshot, not cross-node aggregation.
+		cmd := exec.CommandContext(t.Context(), "kubectl", "-n", ns, "get", "pod", containerName, "-o", "jsonpath={.spec.nodeName}")
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		out, err := cmd.Output()
+		require.NoError(t, err, "getting node for pod %s/%s: %s", ns, containerName, stderr.String())
+		node := strings.TrimSpace(string(out))
+		require.NotEmpty(t, node, "no node assigned to pod %s/%s", ns, containerName)
+		runnerOpts = append(runnerOpts, igrunner.WithFlags(fmt.Sprintf("-n=%s", ns), "--node="+node, timeoutParam, "--verbose"))
 		testingOpts = append(testingOpts, igtesting.WithCbBeforeCleanup(utils.PrintLogsFn(ns)))
 		commonDataOpts = append(commonDataOpts, utils.WithK8sNamespace(ns))
 	}
