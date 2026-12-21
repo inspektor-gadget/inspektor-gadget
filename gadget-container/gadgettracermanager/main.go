@@ -79,6 +79,7 @@ import (
 
 	gadgetservice "github.com/inspektor-gadget/inspektor-gadget/pkg/gadget-service"
 	"github.com/inspektor-gadget/inspektor-gadget/pkg/gadget-service/api"
+	"github.com/inspektor-gadget/inspektor-gadget/pkg/gadget-service/catalog"
 	kubemanagertypes "github.com/inspektor-gadget/inspektor-gadget/pkg/operators/kubemanager/types"
 	"github.com/inspektor-gadget/inspektor-gadget/pkg/utils/host"
 )
@@ -261,8 +262,9 @@ func main() {
 		}
 
 		runConfig := gadgetservice.RunConfig{
-			SocketType: socketType,
-			SocketPath: socketPath,
+			SocketType:      socketType,
+			SocketPath:      socketPath,
+			CatalogProvider: catalog.NewConfigProvider(config.Config),
 		}
 		multiTenancy := config.Config.GetBool(gadgettracermanagerconfig.MultiTenancy)
 		if multiTenancy && !experimental.Enabled() {
