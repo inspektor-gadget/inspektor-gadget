@@ -133,12 +133,39 @@ func TestTraceSNI(t *testing.T) {
 }
 
 func TestTraceSNI_IPv6(t *testing.T) {
+	const serverName = "ipv6.inspektor-gadget.io"
+	// Use a small TLS 1.2 ClientHello so the SNI fits in one TCP segment.
+	const workload = `
+set -eu
+openssl req -x509 -newkey rsa:2048 -keyout /tmp/key.pem -out /tmp/cert.pem \
+	-days 1 -nodes -subj "/CN=$sni" >/tmp/cert.log 2>&1 || { cat /tmp/cert.log >&2; exit 1; }
+ln -s "$(command -v openssl)" /tmp/sni-client
+openssl s_server -key /tmp/key.pem -cert /tmp/cert.pem -accept '[::1]:8443' -www -quiet &
+server_pid=$!
+trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+
+reported=false
+while kill -0 "$server_pid" 2>/dev/null; do
+	if timeout 2 /tmp/sni-client s_client -brief -tls1_2 -connect '[::1]:8443' \
+		-servername "$sni" -verify_hostname "$sni" -CAfile /tmp/cert.pem \
+		-verify_return_error </dev/null >/tmp/client.log 2>&1; then
+		if [ "$reported" = false ]; then
+			echo "IPv6 TLS handshake succeeded with SNI $sni"
+			reported=true
+		fi
+	else
+		cat /tmp/client.log >&2
+	fi
+	sleep 1
+done
+wait "$server_pid"
+`
 	tc := testCase{
 		name:           "test-trace-sni-ipv6",
 		containerImage: gadgettesting.NetworkMultitoolImage,
-		containerCmd:   "openssl req -x509 -newkey rsa:2048 -keyout /tmp/key.pem -out /tmp/cert.pem -days 1 -nodes -subj '/CN=ipv6.inspektor-gadget.io' 2>/dev/null && openssl s_server -key /tmp/key.pem -cert /tmp/cert.pem -accept 8443 -www >/dev/null 2>&1 & sleep 1 && echo '::1 ipv6.inspektor-gadget.io' >> /etc/hosts && while true; do wget --no-check-certificate -T 2 -q -O /dev/null https://ipv6.inspektor-gadget.io:8443; sleep 1; done",
-		expectedProc:   utils.BuildProc("wget", 0, 0),
-		expectedName:   "ipv6.inspektor-gadget.io",
+		containerCmd:   "sni=" + serverName + workload,
+		expectedProc:   utils.BuildProc("sni-client", 0, 0),
+		expectedName:   serverName,
 	}
 
 	traceSNICmd, testingOpts := newTraceSNIStep(t, tc)
