@@ -20,6 +20,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"unicode"
 	"unsafe"
 
 	"github.com/inspektor-gadget/inspektor-gadget/pkg/columns"
@@ -295,4 +296,80 @@ func TestDynamicFields(t *testing.T) {
 	formatter := NewFormatter[empty](cols.GetColumnMap())
 	assert.Equal(t, "STR              INT32            BOOL            ", formatter.FormatHeader())
 	assert.Equal(t, "foobar           1234567890       true            ", formatter.FormatEntry(&empty{}))
+}
+
+func TestTextColumnsFormatter_Escape(t *testing.T) {
+	type test struct {
+		name     string
+		input    string
+		expected string
+	}
+
+	tests := []test{
+		{
+			name:     "ascii",
+			input:    "foo bar",
+			expected: "foo bar",
+		},
+		{
+			name:     "no-break-space",
+			input:    "ls\u00a0/",
+			expected: "ls\u00a0/",
+		},
+		{
+			name:     "escape-sequence",
+			input:    "\x1b[31m",
+			expected: `\x1b[31m`,
+		},
+		{
+			name:     "zero-width-space",
+			input:    "\u200b",
+			expected: `\u200b`,
+		},
+		{
+			name:     "right-to-left-override",
+			input:    "\u202e",
+			expected: `\u202e`,
+		},
+		{
+			name:     "line-separator",
+			input:    "\u2028",
+			expected: `\u2028`,
+		},
+		{
+			name:     "newline",
+			input:    "a\nb",
+			expected: `a\nb`,
+		},
+	}
+
+	type escapeStruct struct {
+		Str string `column:"str"`
+	}
+
+	cols := columns.MustCreateColumns[escapeStruct]().GetColumnMap()
+	formatter := NewFormatter(cols, WithShouldTruncate(false))
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			require.Equal(t, test.expected, formatter.FormatEntry(&escapeStruct{Str: test.input}))
+		})
+	}
+}
+
+func TestTextColumnsFormatter_EscapeAllControls(t *testing.T) {
+	type escapeStruct struct {
+		Str string `column:"str"`
+	}
+	cols := columns.MustCreateColumns[escapeStruct]().GetColumnMap()
+	formatter := NewFormatter(cols, WithShouldTruncate(false))
+
+	for r := rune(0); r <= unicode.MaxRune; r++ {
+		if !unicode.IsControl(r) && !unicode.Is(unicode.Cf, r) && !unicode.In(r, unicode.Zl, unicode.Zp) {
+			continue
+		}
+		if out := formatter.FormatEntry(&escapeStruct{Str: string(r)}); strings.ContainsRune(out, r) {
+			t.Errorf("%U not escaped: %q", r, out)
+		}
+	}
 }
