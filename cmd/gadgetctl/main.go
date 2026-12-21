@@ -32,7 +32,7 @@ import (
 	"github.com/inspektor-gadget/inspektor-gadget/pkg/utils/experimental"
 )
 
-var infoSkipCommands = []string{"version"}
+var infoSkipCommands = []string{"version", "catalog"}
 
 func main() {
 	if experimental.Enabled() {
@@ -69,18 +69,17 @@ func main() {
 		log.Fatalf("initializing runtime: %v", err)
 	}
 
+	// evaluate flags early for runtimeGlobalFlags; this will make sure that
+	// --config and --remote-address have already been parsed when calling
+	// InitConfig() and GetInfo(), so they target the specified address
+	err = commonutils.ParseEarlyFlags(rootCmd, os.Args[1:])
+	if err != nil {
+		// Analogous to cobra error message
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1)
+	}
+
 	if !skipInfo {
-		// evaluate flags early for runtimeGlobalFlags; this will make
-		// sure that --remote-address has already been parsed when calling
-		// GetInfo(), so it can target the specified address
-
-		err := commonutils.ParseEarlyFlags(rootCmd, os.Args[1:])
-		if err != nil {
-			// Analogous to cobra error message
-			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-			os.Exit(1)
-		}
-
 		info, err := runtime.GetInfo()
 		if err != nil {
 			log.Warnf("Failed to load deploy info: %s", err)
@@ -105,6 +104,7 @@ func main() {
 	hiddenColumnTags := []string{"kubernetes"}
 
 	common.AddInstanceCommands(rootCmd, runtime)
+	common.AddCatalogCommands(rootCmd, runtime)
 	rootCmd.AddCommand(common.NewRunCommand(rootCmd, runtime, hiddenColumnTags, common.CommandModeRun))
 	rootCmd.AddCommand(common.NewRunCommand(rootCmd, runtime, hiddenColumnTags, common.CommandModeAttach))
 	rootCmd.AddCommand(common.NewConfigCmd(runtime, rootFlags))
