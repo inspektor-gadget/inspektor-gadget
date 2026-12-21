@@ -75,6 +75,16 @@ catalog:
 	assert.Empty(t, stdout)
 	assert.Equal(t, "No gadgets in the catalog match all tags: file,network\n", stderr)
 
+	stdout, stderr = runCatalogList(t, LocalCatalog{}, "CUSTOM", "--tags", "file")
+	assert.Empty(t, stderr)
+	lines = strings.Split(strings.TrimSpace(stdout), "\n")
+	require.Len(t, lines, 2)
+	assert.Regexp(t, `^registry\.example\.com/custom:v1 `, lines[1])
+
+	stdout, stderr = runCatalogList(t, LocalCatalog{}, "nothing", "--tags", "file")
+	assert.Empty(t, stdout)
+	assert.Equal(t, "No gadgets in the catalog match \"nothing\" and all tags: file\n", stderr)
+
 	config.Config = config.NewWithPath(configFile)
 	stdout, stderr = runCatalogList(t, LocalCatalog{})
 	assert.Empty(t, stdout)
@@ -143,6 +153,41 @@ func TestFilterCatalogByTags(t *testing.T) {
 			var gotNames []string
 			for _, g := range got {
 				gotNames = append(gotNames, g.Gadget)
+			}
+			assert.Equal(t, tt.wantNames, gotNames)
+		})
+	}
+}
+
+func TestFilterCatalogByQuery(t *testing.T) {
+	t.Parallel()
+
+	gadgets := []*api.CatalogGadget{
+		{Gadget: "trace_dns", Description: "Trace DNS requests", Tags: []string{"network"}},
+		{Gadget: "trace_tcpretrans", Description: "Trace TCP retransmissions", Tags: []string{"tcp"}},
+		{Gadget: "profile_tcprtt", Tags: []string{"latency"}},
+	}
+
+	tests := []struct {
+		name      string
+		query     string
+		wantNames []string
+	}{
+		{name: "empty query returns all", query: " ", wantNames: []string{"trace_dns", "trace_tcpretrans", "profile_tcprtt"}},
+		{name: "matches name", query: "dns", wantNames: []string{"trace_dns"}},
+		{name: "matches description ignoring case", query: "RETRANS", wantNames: []string{"trace_tcpretrans"}},
+		{name: "matches tag substring", query: "laten", wantNames: []string{"profile_tcprtt"}},
+		{name: "matches across fields", query: "tcp", wantNames: []string{"trace_tcpretrans", "profile_tcprtt"}},
+		{name: "no match", query: "gpu", wantNames: nil},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			var gotNames []string
+			for _, g := range filterCatalogByQuery(gadgets, tt.query) {
+				gotNames = append(gotNames, g.GetGadget())
 			}
 			assert.Equal(t, tt.wantNames, gotNames)
 		})

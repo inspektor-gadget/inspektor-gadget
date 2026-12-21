@@ -77,12 +77,25 @@ func AddCatalogCommands(rootCmd *cobra.Command, lister CatalogLister) {
 	var tags []string
 
 	listCmd := &cobra.Command{
-		Use:          "list",
-		Aliases:      []string{"l", "ls"},
-		Short:        "List gadgets available in the catalog",
-		Args:         cobra.NoArgs,
+		Use:     "list [QUERY]",
+		Aliases: []string{"l", "ls"},
+		Short:   "List gadgets available in the catalog",
+		Long: `List gadgets available in the catalog.
+
+If QUERY is given, only show gadgets whose name, description or tags contain
+it (case-insensitive).`,
+		Example: fmt.Sprintf(`  # Search for DNS-related gadgets
+  %[1]s catalog list dns
+
+  # Combine a search with tags
+  %[1]s catalog list latency --tags network`, rootCmd.CommandPath()),
+		Args:         cobra.MaximumNArgs(1),
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			var query string
+			if len(args) == 1 {
+				query = args[0]
+			}
 			gadgets, err := lister.GetCatalog(cmd.Context())
 			if err != nil {
 				return err
@@ -95,9 +108,9 @@ func AddCatalogCommands(rootCmd *cobra.Command, lister CatalogLister) {
 				fmt.Fprintln(cmd.ErrOrStderr(), hint)
 				return nil
 			}
-			gadgets = filterCatalogByTags(gadgets, tags)
+			gadgets = filterCatalogByQuery(filterCatalogByTags(gadgets, tags), query)
 			if len(gadgets) == 0 {
-				fmt.Fprintf(cmd.ErrOrStderr(), "No gadgets in the catalog match all tags: %s\n", strings.Join(tags, ","))
+				fmt.Fprintln(cmd.ErrOrStderr(), noCatalogMatch(query, tags))
 				return nil
 			}
 			slices.SortFunc(gadgets, func(a, b *api.CatalogGadget) int {
@@ -176,4 +189,34 @@ func hasAllTags(gadgetTags, wantTags []string) bool {
 		}
 	}
 	return true
+}
+
+// filterCatalogByQuery returns the gadgets whose name, description or tags
+// contain query, ignoring case. An empty query returns all gadgets.
+func filterCatalogByQuery(gadgets []*api.CatalogGadget, query string) []*api.CatalogGadget {
+	query = strings.ToLower(strings.TrimSpace(query))
+	if query == "" {
+		return gadgets
+	}
+
+	contains := func(s string) bool { return strings.Contains(strings.ToLower(s), query) }
+	filtered := make([]*api.CatalogGadget, 0, len(gadgets))
+	for _, gadget := range gadgets {
+		if contains(gadget.GetGadget()) || contains(gadget.GetDescription()) ||
+			slices.ContainsFunc(gadget.GetTags(), contains) {
+			filtered = append(filtered, gadget)
+		}
+	}
+	return filtered
+}
+
+func noCatalogMatch(query string, tags []string) string {
+	var criteria []string
+	if strings.TrimSpace(query) != "" {
+		criteria = append(criteria, fmt.Sprintf("%q", query))
+	}
+	if len(tags) > 0 {
+		criteria = append(criteria, "all tags: "+strings.Join(tags, ","))
+	}
+	return "No gadgets in the catalog match " + strings.Join(criteria, " and ")
 }
