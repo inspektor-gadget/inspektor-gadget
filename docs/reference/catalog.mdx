@@ -126,10 +126,43 @@ trace_open         trace,open         Trace open() system calls
     </TabItem>
 </Tabs>
 
+### Searching
+
+Pass a search term to only show Gadgets whose name, description, or tags
+contain it. The search ignores case:
+
+<Tabs groupId="env">
+    <TabItem value="ig" label="ig">
+
+```bash
+$ ig catalog list dns
+GADGET             TAGS               DESCRIPTION
+trace_dns          trace,dns          Trace DNS requests and responses
+```
+    </TabItem>
+    <TabItem value="gadgetctl" label="gadgetctl">
+
+```bash
+$ gadgetctl --remote-address tcp://gadget.example.com:1234 catalog list dns
+GADGET             TAGS               DESCRIPTION
+trace_dns          trace,dns          Trace DNS requests and responses
+```
+    </TabItem>
+    <TabItem value="kubectl-gadget" label="kubectl-gadget">
+
+```bash
+$ kubectl gadget catalog list dns
+GADGET             TAGS               DESCRIPTION
+trace_dns          trace,dns          Trace DNS requests and responses
+```
+    </TabItem>
+</Tabs>
+
 ### Filtering by Tags
 
 Use the `--tags` flag to only show Gadgets that have **all** of the given tags
-(comma-separated):
+(comma-separated). Tags must match exactly. You can combine `--tags` with a
+search term:
 
 <Tabs groupId="env">
     <TabItem value="ig" label="ig">
