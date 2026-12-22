@@ -100,76 +100,73 @@ type sortOperatorInstance struct {
 	sorters map[datasource.DataSource][]func(i, j datasource.Data) bool
 }
 
-func getCompareFunc(f datasource.FieldAccessor, negate bool) func(i, j datasource.Data) bool {
+func getCompareFunc(f datasource.FieldAccessor) func(i, j datasource.Data) bool {
 	switch f.Type() {
 	case api.Kind_Int8:
 		return func(i, j datasource.Data) bool {
 			v1, _ := f.Int8(i)
 			v2, _ := f.Int8(j)
-			return (v1 < v2) != negate
+			return v1 < v2
 		}
 	case api.Kind_Int16:
 		return func(i, j datasource.Data) bool {
 			v1, _ := f.Int16(i)
 			v2, _ := f.Int16(j)
-			return (v1 < v2) != negate
+			return v1 < v2
 		}
 	case api.Kind_Int32:
 		return func(i, j datasource.Data) bool {
 			v1, _ := f.Int32(i)
 			v2, _ := f.Int32(j)
-			return (v1 < v2) != negate
+			return v1 < v2
 		}
 	case api.Kind_Int64:
 		return func(i, j datasource.Data) bool {
 			v1, _ := f.Int64(i)
 			v2, _ := f.Int64(j)
-			return (v1 < v2) != negate
+			return v1 < v2
 		}
 	case api.Kind_Uint8:
 		return func(i, j datasource.Data) bool {
 			v1, _ := f.Uint8(i)
 			v2, _ := f.Uint8(j)
-			return (v1 < v2) != negate
+			return v1 < v2
 		}
 	case api.Kind_Uint16:
 		return func(i, j datasource.Data) bool {
 			v1, _ := f.Uint16(i)
 			v2, _ := f.Uint16(j)
-			return (v1 < v2) != negate
+			return v1 < v2
 		}
 	case api.Kind_Uint32:
 		return func(i, j datasource.Data) bool {
 			v1, _ := f.Uint32(i)
 			v2, _ := f.Uint32(j)
-			return (v1 < v2) != negate
+			return v1 < v2
 		}
 	case api.Kind_Uint64:
 		return func(i, j datasource.Data) bool {
 			v1, _ := f.Uint64(i)
 			v2, _ := f.Uint64(j)
-			return (v1 < v2) != negate
+			return v1 < v2
 		}
 	case api.Kind_Float32:
 		return func(i, j datasource.Data) bool {
 			v1, _ := f.Float32(i)
 			v2, _ := f.Float32(j)
-			return (v1 < v2) != negate
+			return v1 < v2
 		}
 	case api.Kind_Float64:
 		return func(i, j datasource.Data) bool {
 			v1, _ := f.Float64(i)
 			v2, _ := f.Float64(j)
-			return (v1 < v2) != negate
+			return v1 < v2
 		}
 	case api.Kind_String, api.Kind_CString:
 		return func(i, j datasource.Data) bool {
 			v1, _ := f.String(i)
 			v2, _ := f.String(j)
-			if strings.Compare(v1, v2) < 0 {
-				return !negate
-			}
-			return negate
+			return v1 < v2
 		}
 	default:
 		return nil
@@ -230,9 +227,15 @@ func (s *sortOperatorInstance) init(gadgetCtx operators.GadgetContext) error {
 				return fmt.Errorf("field %s not found", fieldName)
 			}
 
-			cmp := getCompareFunc(field, negate)
+			cmp := getCompareFunc(field)
 			if cmp == nil {
 				return fmt.Errorf("field %s cannot be used for sorting", fieldName)
+			}
+			if negate {
+				// Swap the arguments instead of negating the result: equal
+				// values must not be "less", otherwise the sort isn't stable.
+				less := cmp
+				cmp = func(i, j datasource.Data) bool { return less(j, i) }
 			}
 			sortFuncs = append(sortFuncs, cmp)
 		}

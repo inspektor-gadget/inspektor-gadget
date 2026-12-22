@@ -228,6 +228,39 @@ func TestMultiple(t *testing.T) {
 	)
 }
 
+func TestMultipleDesc(t *testing.T) {
+	for param, valuesOut := range map[string][][]any{
+		"-number,string": {
+			{"def", uint32(2)},
+			{"abc", uint32(1)},
+			{"ghi", uint32(1)},
+			{"jkl", uint32(1)},
+		},
+		"-number": { // equal values keep their order
+			{"def", uint32(2)},
+			{"ghi", uint32(1)},
+			{"abc", uint32(1)},
+			{"jkl", uint32(1)},
+		},
+	} {
+		t.Run(param, func(t *testing.T) {
+			SortTester(
+				t,
+				[]api.Kind{api.Kind_String, api.Kind_Uint32},
+				[]string{"string", "number"},
+				[][]any{
+					{"ghi", uint32(1)},
+					{"abc", uint32(1)},
+					{"def", uint32(2)},
+					{"jkl", uint32(1)},
+				},
+				valuesOut,
+				param,
+			)
+		})
+	}
+}
+
 func TestGetFieldsByDsSimple(t *testing.T) {
 	s := &sortOperatorInstance{sortBy: "foo:string;bar:number"}
 	fieldsByDs := s.getFieldsByDs()
