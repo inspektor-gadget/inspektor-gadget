@@ -2550,7 +2550,7 @@ jobs:
         if [ ${{ matrix.arch }} = 'arm64' ]; then
           node_type='t4g.xlarge'
         fi
-        eksctl create cluster --name ${CLUSTER_NAME} --tags "ig-ci=true,ig-ci-timestamp=$(date -u +'%Y-%m-%dT%H:%M:%S%:z')" --node-type $node_type
+        eksctl create cluster --name ${CLUSTER_NAME} --cfn-disable-termination-protection --tags "ig-ci=true,ig-ci-timestamp=$(date -u +'%Y-%m-%dT%H:%M:%S%:z')" --node-type $node_type
     - name: Run integration tests
       uses: ./.github/actions/run-integration-tests
       with:
