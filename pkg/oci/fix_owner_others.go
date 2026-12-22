@@ -16,8 +16,11 @@
 
 package oci
 
-import "fmt"
+import (
+	"fmt"
+	"os"
+)
 
-func copyFileOwner(modelFile string, targetFiles ...string) error {
+func copyFileOwner(root *os.Root, modelFile string, targetFiles ...string) error {
 	return fmt.Errorf("copyFileOwner not implemented on this platform")
 }

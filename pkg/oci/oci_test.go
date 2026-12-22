@@ -223,15 +223,22 @@ func TestExportGadgetImagesSharedManifestDeterministic(t *testing.T) {
 	src, err := oci.New(t.TempDir())
 	require.NoError(t, err)
 
-	objectPath := filepath.Join(t.TempDir(), "program.bpf.o")
-	require.NoError(t, os.WriteFile(objectPath, []byte("shared eBPF object"), 0o600))
+	outputDir := t.TempDir()
+	outRoot, err := os.OpenRoot(outputDir)
+	require.NoError(t, err)
+	t.Cleanup(func() { outRoot.Close() })
+
+	objectPath := "program.bpf.o"
+	require.NoError(t, outRoot.WriteFile(objectPath, []byte("shared eBPF object"), 0o600))
 
 	desc, err := createImageIndex(ctx, src, &BuildGadgetImageOpts{
 		ObjectPaths: map[string]*ObjectPath{
 			ArchAmd64: {EBPF: objectPath},
 			ArchArm64: {EBPF: objectPath},
 		},
-		MetadataPath: filepath.Join(t.TempDir(), "missing.yaml"),
+		OutputRoot:   outRoot,
+		SourceRoot:   outRoot,
+		MetadataPath: "missing.yaml",
 		CreatedDate:  "2026-01-01T00:00:00Z",
 	})
 	require.NoError(t, err)

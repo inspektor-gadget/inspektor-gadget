@@ -22,7 +22,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"slices"
 
 	"github.com/distribution/reference"
@@ -65,12 +64,14 @@ type ObjectPath struct {
 }
 
 type BuildGadgetImageOpts struct {
-	// Source path of the eBPF program. Currently it's not used for compilation purposes
-	EBPFSourcePath string
+	// Gadget source directory. MetadataPath is relative to it.
+	SourceRoot *os.Root
+	// Build output directory. ObjectPaths are relative to it.
+	OutputRoot *os.Root
 	// List of eBPF objects to include in the image. The key is the architecture and the value
-	// are the paths to the objects.
+	// are the paths to the objects, relative to OutputRoot.
 	ObjectPaths map[string]*ObjectPath
-	// Path to the metadata file.
+	// Path to the metadata file, relative to SourceRoot.
 	MetadataPath string
 	// If true, the metadata is updated to follow changes in the eBPF objects.
 	UpdateMetadata bool
@@ -157,8 +158,8 @@ func pushDescriptorIfNotExists(ctx context.Context, target oras.Target, desc oci
 	return nil
 }
 
-func createLayerDesc(ctx context.Context, target oras.Target, progFilePath, mediaType string) (ocispec.Descriptor, error) {
-	progBytes, err := os.ReadFile(progFilePath)
+func createLayerDesc(ctx context.Context, target oras.Target, root *os.Root, progFilePath, mediaType string) (ocispec.Descriptor, error) {
+	progBytes, err := root.ReadFile(progFilePath)
 	if err != nil {
 		return ocispec.Descriptor{}, fmt.Errorf("reading eBPF program file: %w", err)
 	}
@@ -195,8 +196,8 @@ func annotationsFromMetadata(metadataBytes []byte) (map[string]string, error) {
 	return annotations, nil
 }
 
-func createMetadataDesc(ctx context.Context, target oras.Target, metadataFilePath string) (ocispec.Descriptor, error) {
-	metadataBytes, err := os.ReadFile(metadataFilePath)
+func createMetadataDesc(ctx context.Context, target oras.Target, root *os.Root, metadataFilePath string) (ocispec.Descriptor, error) {
+	metadataBytes, err := root.ReadFile(metadataFilePath)
 	if err != nil {
 		return ocispec.Descriptor{}, fmt.Errorf("reading metadata file: %w", err)
 	}
@@ -222,11 +223,11 @@ func createEmptyDesc(ctx context.Context, target oras.Target) (ocispec.Descripto
 	return emptyDesc, nil
 }
 
-func createManifestForTarget(ctx context.Context, target oras.Target, metadataFilePath, arch string, paths *ObjectPath, createdDate string) (ocispec.Descriptor, error) {
+func createManifestForTarget(ctx context.Context, target oras.Target, o *BuildGadgetImageOpts, arch string, paths *ObjectPath) (ocispec.Descriptor, error) {
 	layerDescs := []ocispec.Descriptor{}
 
 	if paths.EBPF != "" {
-		progDesc, err := createLayerDesc(ctx, target, paths.EBPF, eBPFObjectMediaType)
+		progDesc, err := createLayerDesc(ctx, target, o.OutputRoot, paths.EBPF, eBPFObjectMediaType)
 		if err != nil {
 			return ocispec.Descriptor{}, fmt.Errorf("creating and pushing eBPF descriptor: %w", err)
 		}
@@ -234,7 +235,7 @@ func createManifestForTarget(ctx context.Context, target oras.Target, metadataFi
 	}
 
 	if paths.Wasm != "" {
-		wasmDesc, err := createLayerDesc(ctx, target, paths.Wasm, wasmObjectMediaType)
+		wasmDesc, err := createLayerDesc(ctx, target, o.OutputRoot, paths.Wasm, wasmObjectMediaType)
 		if err != nil {
 			return ocispec.Descriptor{}, fmt.Errorf("creating and pushing wasm descriptor: %w", err)
 		}
@@ -242,7 +243,7 @@ func createManifestForTarget(ctx context.Context, target oras.Target, metadataFi
 	}
 
 	if paths.Btfgen != "" {
-		btfDesc, err := createLayerDesc(ctx, target, paths.Btfgen, btfgenMediaType)
+		btfDesc, err := createLayerDesc(ctx, target, o.OutputRoot, paths.Btfgen, btfgenMediaType)
 		if err != nil {
 			return ocispec.Descriptor{}, fmt.Errorf("creating and pushing btfgen descriptor: %w", err)
 		}
@@ -251,13 +252,13 @@ func createManifestForTarget(ctx context.Context, target oras.Target, metadataFi
 
 	var defDesc ocispec.Descriptor
 
-	if _, err := os.Stat(metadataFilePath); err == nil {
+	if _, err := o.SourceRoot.Stat(o.MetadataPath); err == nil {
 		// Read the metadata file into a byte array
-		defDesc, err = createMetadataDesc(ctx, target, metadataFilePath)
+		defDesc, err = createMetadataDesc(ctx, target, o.SourceRoot, o.MetadataPath)
 		if err != nil {
 			return ocispec.Descriptor{}, fmt.Errorf("creating metadata descriptor: %w", err)
 		}
-		defDesc.Annotations[ocispec.AnnotationCreated] = createdDate
+		defDesc.Annotations[ocispec.AnnotationCreated] = o.CreatedDate
 	} else {
 		// Create an empty descriptor
 		defDesc, err = createEmptyDesc(ctx, target)
@@ -267,7 +268,7 @@ func createManifestForTarget(ctx context.Context, target oras.Target, metadataFi
 
 		// Even without metadata, we can still set some annotations
 		defDesc.Annotations = map[string]string{
-			ocispec.AnnotationCreated: createdDate,
+			ocispec.AnnotationCreated: o.CreatedDate,
 		}
 	}
 
@@ -322,7 +323,7 @@ func createImageIndex(ctx context.Context, target oras.Target, o *BuildGadgetIma
 
 	for _, arch := range archs {
 		paths := o.ObjectPaths[arch]
-		manifestDesc, err := createManifestForTarget(ctx, target, o.MetadataPath, arch, paths, o.CreatedDate)
+		manifestDesc, err := createManifestForTarget(ctx, target, o, arch, paths)
 		if err != nil {
 			return ocispec.Descriptor{}, fmt.Errorf("creating %s manifest: %w", arch, err)
 		}
@@ -366,5 +367,5 @@ func fixGeneratedFilesOwner(opts *BuildGadgetImageOpts) error {
 		return nil
 	}
 
-	return copyFileOwner(filepath.Dir(allPaths[0]), allPaths...)
+	return copyFileOwner(opts.OutputRoot, ".", allPaths...)
 }

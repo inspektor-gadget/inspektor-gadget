@@ -56,7 +56,7 @@ func getAnySpec(opts *BuildGadgetImageOpts) (*ebpf.CollectionSpec, error) {
 		return nil, fmt.Errorf("no eBPF object file found: %w", os.ErrNotExist)
 	}
 
-	progContent, err := os.ReadFile(progPath)
+	progContent, err := opts.OutputRoot.ReadFile(progPath)
 	if err != nil {
 		return nil, fmt.Errorf("reading eBPF object file: %w", err)
 	}
@@ -65,7 +65,7 @@ func getAnySpec(opts *BuildGadgetImageOpts) (*ebpf.CollectionSpec, error) {
 }
 
 func validateMetadataFile(ctx context.Context, opts *BuildGadgetImageOpts) error {
-	metadataFile, err := os.Open(opts.MetadataPath)
+	metadataFile, err := opts.SourceRoot.Open(opts.MetadataPath)
 	if err != nil {
 		return fmt.Errorf("opening metadata file: %w", err)
 	}
@@ -90,14 +90,14 @@ func createOrUpdateMetadataFile(ctx context.Context, opts *BuildGadgetImageOpts)
 		return fmt.Errorf("loading spec: %w", err)
 	}
 
-	_, statErr := os.Stat(opts.MetadataPath)
+	_, statErr := opts.SourceRoot.Stat(opts.MetadataPath)
 	update := statErr == nil
 
 	metadata := &metadatav1.GadgetMetadata{}
 
 	if update {
 		// load metadata file
-		metadataFile, err := os.Open(opts.MetadataPath)
+		metadataFile, err := opts.SourceRoot.Open(opts.MetadataPath)
 		if err != nil {
 			return fmt.Errorf("opening metadata file: %w", err)
 		}
@@ -126,13 +126,13 @@ func createOrUpdateMetadataFile(ctx context.Context, opts *BuildGadgetImageOpts)
 		return err
 	}
 
-	if err := os.WriteFile(opts.MetadataPath, marshalled, 0o644); err != nil {
+	if err := opts.SourceRoot.WriteFile(opts.MetadataPath, marshalled, 0o644); err != nil {
 		return fmt.Errorf("writing metadata file: %w", err)
 	}
 
 	// fix owner of created metadata file
 	if !update {
-		if err := copyFileOwner(filepath.Dir(opts.MetadataPath), opts.MetadataPath); err != nil {
+		if err := copyFileOwner(opts.SourceRoot, filepath.Dir(opts.MetadataPath), opts.MetadataPath); err != nil {
 			log.Warnf("Failed to fix metadata file owner: %v", err)
 		}
 	}
