@@ -302,6 +302,36 @@ message GadgetInstanceId {
   string id = 1;
 }
 
+message CatalogGadget {
+  // gadget is the short name / image reference of the gadget (e.g. trace_open)
+  string gadget = 1;
+
+  // description is a short description of what the gadget does
+  string description = 2;
+
+  // tags can hold multiple opaque strings so that users can more easily find
+  // gadgets in the catalog
+  repeated string tags = 3;
+}
+
+message GetCatalogRequest {
+  // query, if set, only returns gadgets whose name, description or tags
+  // contain it, ignoring case
+  string query = 1;
+
+  // tags, if set, only returns gadgets that have all of them, ignoring case
+  repeated string tags = 2;
+}
+
+message GetCatalogResponse {
+  // gadgets are the catalog entries that match the request
+  repeated CatalogGadget gadgets = 1;
+
+  // total is the number of entries in the catalog before filtering, so that
+  // clients can tell an empty catalog from a filter without matches
+  uint32 total = 2;
+}
+
 message StatusResponse {
   int32 result = 1;
   string message = 2;
@@ -321,4 +351,8 @@ service GadgetInstanceManager {
   rpc ListGadgetInstances(ListGadgetInstancesRequest) returns (ListGadgetInstanceResponse) {}
   rpc GetGadgetInstance(GadgetInstanceId) returns (GadgetInstance) {}
   rpc RemoveGadgetInstance(GadgetInstanceId) returns (StatusResponse) {}
+}
+
+service GadgetCatalogManager {
+  rpc GetCatalog(GetCatalogRequest) returns (GetCatalogResponse) {}
 }

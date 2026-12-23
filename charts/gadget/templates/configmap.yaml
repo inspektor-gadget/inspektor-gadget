@@ -22,5 +22,13 @@ data:
       multi-tenancy-scope-api-group: {{ .Values.config.multiTenancy.scope.apiGroup | quote }}
       multi-tenancy-scope-resource: {{ .Values.config.multiTenancy.scope.resource }}
       multi-tenancy-scope-verb: {{ .Values.config.multiTenancy.scope.verb }}
+      {{- if .Values.config.defaultCatalog }}
+      default-catalog:
+        {{- .Files.Get "files/catalog.yaml" | trimSuffix "\n" | nindent 8 }}
+      {{- end }}
+      {{- if .Values.config.catalog }}
+      catalog:
+        {{- toYaml .Values.config.catalog | nindent 8 }}
+      {{- end }}
       operator:
         {{- include "gadget.operatorConfig" . | nindent 8 -}}
