@@ -131,6 +131,9 @@ func (l *limiterOperatorInstance) PreStart(gadgetCtx operators.GadgetContext) er
 				continue
 			}
 			maxEntries = val
+		} else {
+			// No limit was given for this data source
+			continue
 		}
 
 		if maxEntries < -1 {

@@ -34,7 +34,11 @@
 	F("/opt/ig-tests/ci-uprobe/go1.26/normal/target", GO126_NORMAL) \
 	F("/opt/ig-tests/ci-uprobe/go1.26/pie/target", GO126_PIE)       \
 	F("/opt/ig-tests/ci-uprobe/go1.26/linker/target", GO126_LINKER) \
-	F("/opt/ig-tests/ci-uprobe/go1.26/strip/target", GO126_STRIP)
+	F("/opt/ig-tests/ci-uprobe/go1.26/strip/target", GO126_STRIP)   \
+	F("/opt/ig-tests/ci-uprobe/go1.27/normal/target", GO127_NORMAL) \
+	F("/opt/ig-tests/ci-uprobe/go1.27/pie/target", GO127_PIE)       \
+	F("/opt/ig-tests/ci-uprobe/go1.27/linker/target", GO127_LINKER) \
+	F("/opt/ig-tests/ci-uprobe/go1.27/strip/target", GO127_STRIP)
 
 enum go_target_variant {
 #define DECLARE_GO_TARGET(path, variant) variant,

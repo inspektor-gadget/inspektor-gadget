@@ -12,7 +12,7 @@ FROM golang:1.25.6-bookworm AS builder
 # Please keep the Go versions and build modes in sync with:
 # - ../program.bpf.c
 # - ../test/integration/ci_uprobe_test.go
-ARG GO_TOOLCHAINS="go1.25:go1.25.6 go1.26:go1.26.4"
+ARG GO_TOOLCHAINS="go1.25:go1.25.6 go1.26:go1.26.4 go1.27:go1.27.5"
 
 WORKDIR /src
 COPY go.mod main.go ./
