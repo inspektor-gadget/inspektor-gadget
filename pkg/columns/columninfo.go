@@ -37,6 +37,17 @@ const (
 	MaxCharsChar   = 1  // 1 character
 )
 
+const (
+	// MaxColumnWidth is the maximum width a column can have. The text
+	// columns formatter allocates strings as long as the widest column, so
+	// this must be bounded.
+	MaxColumnWidth = 4096
+
+	// MaxColumnPrecision is the maximum precision of float columns. It is
+	// given to strconv.FormatFloat(), which allocates accordingly.
+	MaxColumnPrecision = 64
+)
+
 type subField struct {
 	index       int     // number of the referenced field inside the struct
 	offset      uintptr // offset of the referenced field inside the struct
@@ -121,6 +132,9 @@ func (ci *Column[T]) getWidth(params []string) (int, error) {
 	res, err := strconv.Atoi(params[1])
 	if err != nil {
 		return 0, fmt.Errorf("invalid width %q for field %q: %w", params[1], ci.Name, err)
+	}
+	if res > MaxColumnWidth {
+		return 0, fmt.Errorf("width %d for field %q exceeds maximum %d", res, ci.Name, MaxColumnWidth)
 	}
 
 	return res, nil
@@ -247,6 +261,9 @@ func (ci *Column[T]) parseTagInfo(tagInfo []string) error {
 			}
 			if w < -1 {
 				return fmt.Errorf("negative precision value %q for field %q", params[1], ci.Name)
+			}
+			if w > MaxColumnPrecision {
+				return fmt.Errorf("precision %d for field %q exceeds maximum %d", w, ci.Name, MaxColumnPrecision)
 			}
 			ci.Precision = w
 		case "width":

@@ -71,6 +71,9 @@ func getWidth(refType reflect.Type, value string) (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("invalid width %q: %w", value, err)
 	}
+	if res > columns.MaxColumnWidth {
+		return 0, fmt.Errorf("width %d exceeds maximum %d", res, columns.MaxColumnWidth)
+	}
 
 	return res, nil
 }
@@ -156,6 +159,9 @@ func (ds *dataSource) Columns() (*columns.Columns[DataTuple], error) {
 				attributes.Precision, err = strconv.Atoi(v)
 				if err != nil {
 					return nil, fmt.Errorf("reading precision for column %q: %w", f.Name, err)
+				}
+				if attributes.Precision < -1 || attributes.Precision > columns.MaxColumnPrecision {
+					return nil, fmt.Errorf("precision %d for column %q must be between -1 and %d", attributes.Precision, f.Name, columns.MaxColumnPrecision)
 				}
 			}
 		}

@@ -444,9 +444,8 @@ func TestParamDefaultValue(t *testing.T) {
 }
 
 func TestBytesHandling(t *testing.T) {
-	// Test if a param of type Bytes gets compressed and decompressed correctly
 	const testString = "test123"
-	const testStringCompressed = "eJwqSS0uMTQyBgQAAP//CsoCVw=="
+	const go126Encoded = "eJwqSS0uMTQyBgQAAP//CsoCVw=="
 	params := Params{
 		&Param{
 			ParamDesc: &ParamDesc{
@@ -456,16 +455,17 @@ func TestBytesHandling(t *testing.T) {
 		},
 	}
 
-	// Compress
-	params[0].Set(testString)
+	require.NoError(t, params[0].Set(testString))
 	testMap := map[string]string{}
 	params.CopyToMap(testMap, "")
-	require.Equal(t, testStringCompressed, testMap["bytes"], "compression + B64 encoding failed")
 
-	// Decompress
-	params[0].Set("")
-	params.CopyFromMap(testMap, "")
-	require.Equal(t, testString, string(params[0].AsBytes()), "decompression + B64 decoding failed")
+	require.NoError(t, params[0].Set(""))
+	require.NoError(t, params.CopyFromMap(testMap, ""))
+	require.Equal(t, testString, string(params[0].AsBytes()), "compressed bytes must round-trip")
+
+	require.NoError(t, params[0].Set(""))
+	require.NoError(t, params.CopyFromMap(map[string]string{"bytes": go126Encoded}, ""))
+	require.Equal(t, testString, string(params[0].AsBytes()), "Go 1.26 payloads must remain readable")
 }
 
 func TestStringSlice(t *testing.T) {

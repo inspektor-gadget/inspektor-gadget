@@ -19,12 +19,15 @@
 package limiter
 
 import (
+	"context"
 	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/inspektor-gadget/inspektor-gadget/pkg/datasource"
+	gadgetcontext "github.com/inspektor-gadget/inspektor-gadget/pkg/gadget-context"
+	"github.com/inspektor-gadget/inspektor-gadget/pkg/gadget-service/api"
 )
 
 func TestLimiter(t *testing.T) {
@@ -82,5 +85,50 @@ func TestLimiter(t *testing.T) {
 				require.Equal(t, min(tc.limit, data.Len()), data.Len()) // limiting to a greater size should not change the size
 			},
 		)
+	}
+}
+
+func TestLimiterPerDataSource(t *testing.T) {
+	const originalSize = 5
+
+	testCases := map[string]map[string]int{
+		"2":                 {"first": 2, "second": 2},
+		"first:2":           {"first": 2, "second": originalSize},
+		"first:2,second:3":  {"first": 2, "second": 3},
+		"first:2,second:-1": {"first": 2, "second": originalSize},
+		// On the client, the combiner operator adds a prefix to the name
+		"third:2": {"combined-third": originalSize},
+	}
+
+	for maxEntries, expected := range testCases {
+		t.Run(maxEntries, func(t *testing.T) {
+			gadgetCtx := gadgetcontext.New(context.Background(), "")
+			actual := make(map[string]int)
+
+			for name := range expected {
+				ds, err := gadgetCtx.RegisterDataSource(datasource.TypeArray, name)
+				require.NoError(t, err)
+				err = ds.SubscribeArray(func(ds datasource.DataSource, data datasource.DataArray) error {
+					actual[ds.Name()] = data.Len()
+					return nil
+				}, Priority+1)
+				require.NoError(t, err)
+			}
+
+			instance, err := Operator.InstantiateDataOperator(gadgetCtx, api.ParamValues{ParamMaxEntries: maxEntries})
+			require.NoError(t, err)
+			require.NoError(t, instance.(*limiterOperatorInstance).PreStart(gadgetCtx))
+
+			for _, ds := range gadgetCtx.GetDataSources() {
+				data, err := ds.NewPacketArray()
+				require.NoError(t, err)
+				for range originalSize {
+					data.Append(data.New())
+				}
+				require.NoError(t, ds.EmitAndRelease(data))
+			}
+
+			require.Equal(t, expected, actual)
+		})
 	}
 }

@@ -277,8 +277,7 @@ func (l *localManager) Init(operatorParams *params.Params) error {
 	containerHook := operatorParams.Get(ContainerHook).AsString()
 	nriSocketPath := operatorParams.Get(NRISocketPath).AsString()
 	if err := l.initCollections(rc, kubeconfig, enrichWithK8s, containerHook, nriSocketPath); err != nil {
-		log.Warnf("Failed to create container-collection")
-		log.Debugf("Failed to create container-collection: %s", err)
+		log.Warnf("Failed to create container-collection: %s", err)
 	}
 
 	return nil
