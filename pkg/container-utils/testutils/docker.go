@@ -106,6 +106,7 @@ func (d *DockerContainer) Run(t *testing.T) {
 		Config: &container.Config{
 			Image:      d.options.image,
 			Entrypoint: []string{"/bin/sh", "-c", d.cmd},
+			Env:        d.options.env,
 			Tty:        false,
 		},
 		HostConfig: hostConfig,
