@@ -23,7 +23,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/inspektor-gadget/inspektor-gadget/pkg/columns/ellipsis"
 	"github.com/inspektor-gadget/inspektor-gadget/pkg/gadget-service/api"
+	metadatav1 "github.com/inspektor-gadget/inspektor-gadget/pkg/metadata/v1"
 )
 
 func TestDataSourceFieldConfig(t *testing.T) {
@@ -90,4 +92,29 @@ fields:
 			assert.Equal(t, fooAcc.Annotations(), expectedAnnotations)
 		})
 	}
+}
+
+func TestWithAnnotationsKeepsDefaults(t *testing.T) {
+	t.Parallel()
+
+	ds, err := New(TypeSingle, "event")
+	require.NoError(t, err)
+
+	annotations := map[string]string{metadatav1.ColumnsWidthAnnotation: "8"}
+	field, err := ds.AddField("duration", api.Kind_String, WithAnnotations(annotations))
+	require.NoError(t, err)
+
+	require.Equal(t, map[string]string{
+		metadatav1.ColumnsWidthAnnotation:     "8",
+		metadatav1.ColumnsEllipsisAnnotation:  string(metadatav1.EllipsisEnd),
+		metadatav1.ColumnsAlignmentAnnotation: string(metadatav1.AlignmentLeft),
+	}, field.Annotations())
+	require.Len(t, annotations, 1)
+
+	// A value that does not fit must be marked as shortened
+	cols, err := ds.(*dataSource).Columns()
+	require.NoError(t, err)
+	col, ok := cols.GetColumn("duration")
+	require.True(t, ok)
+	require.Equal(t, ellipsis.End, col.EllipsisType)
 }
