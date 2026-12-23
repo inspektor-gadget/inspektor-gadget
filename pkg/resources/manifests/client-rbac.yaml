@@ -1,0 +1,43 @@
+---
+# Source: gadget/templates/clientclusterrole.yaml
+# RBAC for *clients* of Inspektor Gadget (kubectl-gadget).
+# This is NOT the RBAC used by the gadget DaemonSet itself, see clusterrole.yaml.
+#
+# Optional: only needed for namespace auto-discovery by kubectl-gadget. It is not
+# needed when --gadget-namespace is always given, and gadgetctl never uses it.
+#
+# No binding is shipped on purpose: deciding who may talk to Inspektor Gadget is
+# a cluster policy decision. See docs/reference/install-kubernetes.md.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: gadget-client-cluster-role
+  labels:
+    k8s-app: gadget
+rules:
+  - apiGroups: ["apps"]
+    resources: ["daemonsets"]
+    # Used by kubectl-gadget to auto-discover the namespace Inspektor Gadget
+    # runs in. It lists across all namespaces, hence a ClusterRole.
+    verbs: ["list"]
+---
+# Source: gadget/templates/clientrole.yaml
+# WARNING: pods/portforward towards the gadget namespace gives access to a
+# privileged DaemonSet running on every node. Unless multi-tenancy is enabled,
+# this is equivalent to node-level access. Bind with care.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: gadget-client-role
+  namespace: gadget
+  labels:
+    k8s-app: gadget
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    # Locate the gadget pod to talk to and validate --node.
+    verbs: ["list"]
+  - apiGroups: [""]
+    resources: ["pods/portforward"]
+    # The gRPC connection to the gadget service is tunnelled over portforward.
+    verbs: ["create"]

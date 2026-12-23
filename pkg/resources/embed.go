@@ -21,5 +21,8 @@ import (
 //go:embed manifests/deploy.yaml
 var GadgetDeployment string
 
+//go:embed manifests/client-rbac.yaml
+var ClientRBAC string
+
 //go:embed inspektor-gadget.pub
 var InspektorGadgetPublicKey string

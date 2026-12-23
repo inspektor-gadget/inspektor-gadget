@@ -2,6 +2,23 @@
   "$schema": "http://json-schema.org/draft-07/schema",
   "type": "object",
   "properties": {
+    "clientRole": {
+      "type": "object",
+      "description": "RBAC granted to users of Inspektor Gadget (kubectl-gadget, gadgetctl). No binding is created.",
+      "properties": {
+        "create": {
+          "type": "boolean",
+          "description": "Create the client ClusterRole/Role."
+        },
+        "tokenServiceAccounts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "ServiceAccounts in the gadget namespace whose audience-scoped tokens clients may mint. Only used when config.multiTenancy.enabled is true."
+        }
+      }
+    },
     "bridges": {
       "type": "object",
       "description": "Telemetry bridge sidecars (e.g. gpu-ebpf-bridge) that publish external telemetry into bpffs-pinned BPF maps for consumer gadgets.",
