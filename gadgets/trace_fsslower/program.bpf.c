@@ -40,7 +40,7 @@ const volatile __u64 min_lat_us = 0;
 GADGET_PARAM(min_lat_us);
 
 GADGET_TRACER_MAP(events, 1024 * 256);
-GADGET_TRACER(malloc, events, event);
+GADGET_TRACER(fsslower, events, event);
 
 struct data_key {
 	gadget_tid tid;
