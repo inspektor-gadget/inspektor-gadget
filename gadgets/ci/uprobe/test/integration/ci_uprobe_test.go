@@ -43,7 +43,7 @@ const workloadImage = "ig-ci-uprobe:test"
 // - ../../workload/Dockerfile
 // - ../../program.bpf.c
 var (
-	goVersions = []string{"1.25", "1.26"}
+	goVersions = []string{"1.25", "1.26", "1.27"}
 	buildModes = []string{"normal", "pie", "linker", "strip"}
 )
 

@@ -1,6 +1,6 @@
 module examples
 
-go 1.26.3
+go 1.27.0
 
 require (
 	github.com/inspektor-gadget/inspektor-gadget v0.28.1
