@@ -2015,7 +2015,8 @@ jobs:
           GADGET_TAG: ${{ steps.set-repo-determine-image-tag.outputs.gadget-tag }}
           GADGET_PUSH_RETRIES: 5
         run: |
-          make -C gadgets/ sign-existing
+          # Keep registry concurrency low: larger parallel batches previously caused GHCR 500s.
+          make -C gadgets/ -j2 sign-existing
 
   gadgets-unittest:
     name: Gadgets unit tests
