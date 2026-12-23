@@ -16,6 +16,7 @@ package tests
 
 import (
 	"fmt"
+	"strconv"
 	"testing"
 	"time"
 
@@ -102,7 +103,9 @@ func TestTraceloop(t *testing.T) {
 				utils.NormalizeInt(&e.MntnsID)
 				utils.NormalizeInt(&e.PID)
 				utils.NormalizeString(&e.Parameters)
-				utils.NormalizeString(&e.Ret)
+				if n, err := strconv.ParseUint(e.Ret, 10, 64); err == nil && n > 0 {
+					e.Ret = utils.NormalizedStr
+				}
 
 				// e.CPU can be 0, so set it manually to NormalizedInt
 				e.CPU = utils.NormalizedInt
