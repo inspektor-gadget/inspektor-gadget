@@ -2297,7 +2297,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runtime: [ docker, containerd ]
+        runtime: [ docker, containerd, podman ]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -2312,6 +2312,12 @@ jobs:
         with:
           name: ig-linux-amd64-tar-gz
           path: /home/runner/work/inspektor-gadget/
+      - name: Set up Podman socket
+        if: matrix.runtime == 'podman'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y podman
+          sudo systemctl enable --now podman.socket
       - name: Unpack ig-linux-amd64.tar.gz
         run: |
           tar zxvf /home/runner/work/inspektor-gadget/ig-linux-amd64.tar.gz
