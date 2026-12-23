@@ -22,11 +22,10 @@ test: test-$(CONTAINER_RUNTIME)
 # INTEGRATION_TESTS_PARAMS can be used to pass additional parameters locally e.g
 # INTEGRATION_TESTS_PARAMS="-test.run TestFilterByContainerName" make -C integration/ig/non-k8s test-docker
 test-%: build
+	test-podman: TEST_ENV = DOCKER_HOST=unix://$(PODMAN_SOCKET)
+test-%: build
 	cp ../../../ig-linux-amd64 ig
 	go test -c -o ./ig-docker-integration.test ./...
-	@if [ "$*" = "podman" ]; then \
-		sudo env DOCKER_HOST=unix://$(PODMAN_SOCKET) ./ig-docker-integration.test -test.v -test.timeout 30m -integration -runtime $* -dnstester-image $(DNSTESTER_IMAGE) $${INTEGRATION_TESTS_PARAMS}; \
-	else \
-		sudo ./ig-docker-integration.test -test.v -test.timeout 30m -integration -runtime $* -dnstester-image $(DNSTESTER_IMAGE) $${INTEGRATION_TESTS_PARAMS}; \
-	fi
+	sudo env $(TEST_ENV) ./ig-docker-integration.test -test.v -test.timeout 30m -integration -runtime $* -dnstester-image $(DNSTESTER_IMAGE) $${INTEGRATION_TESTS_PARAMS}
 	rm -f ./ig-docker-integration.test ./ig
+	
