@@ -100,6 +100,76 @@ func TestHandleEvents_ResidentNodeIgnored(t *testing.T) {
 	assert.Empty(t, policies[0].Annotations)
 }
 
+func TestHandleEvents_OnePolicyPerWorkload(t *testing.T) {
+	tests := map[string]struct {
+		podLabels [2]map[string]string
+		expected  map[string]string
+	}{
+		"statefulset": {
+			podLabels: [2]map[string]string{
+				{
+					"app":                                "db",
+					"controller-revision-hash":           "db-7c8d9",
+					"statefulset.kubernetes.io/pod-name": "db-0",
+					"apps.kubernetes.io/pod-index":       "0",
+				},
+				{
+					"app":                                "db",
+					"controller-revision-hash":           "db-7c8d9",
+					"statefulset.kubernetes.io/pod-name": "db-1",
+					"apps.kubernetes.io/pod-index":       "1",
+				},
+			},
+			expected: map[string]string{"app": "db"},
+		},
+		"indexed job": {
+			podLabels: [2]map[string]string{
+				{
+					"job-name":                                 "import",
+					"controller-uid":                           "1b4e28ba",
+					"batch.kubernetes.io/job-name":             "import",
+					"batch.kubernetes.io/controller-uid":       "1b4e28ba",
+					"batch.kubernetes.io/job-completion-index": "0",
+				},
+				{
+					"job-name":                                 "import",
+					"controller-uid":                           "1b4e28ba",
+					"batch.kubernetes.io/job-name":             "import",
+					"batch.kubernetes.io/controller-uid":       "1b4e28ba",
+					"batch.kubernetes.io/job-completion-index": "1",
+				},
+			},
+			expected: map[string]string{
+				"job-name":                     "import",
+				"batch.kubernetes.io/job-name": "import",
+			},
+		},
+	}
+
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			eventsBySource := map[string][]NetworkEvent{}
+			for i, labels := range test.podLabels {
+				e := makeEvent(true, "prod", labels, types.EndpointKindRaw, "", nil,
+					"1.2.3.4", uint16(443+i), "TCP")
+				key := localPodKey(e)
+				eventsBySource[key] = append(eventsBySource[key], e)
+			}
+
+			policies, err := handleEvents(eventsBySource)
+			require.NoError(t, err)
+			require.Len(t, policies, 1)
+			assert.Equal(t, test.expected, policies[0].Spec.PodSelector.MatchLabels)
+			assert.Len(t, policies[0].Spec.Egress, 2)
+
+			ciliumPolicies, err := handleCiliumEvents(eventsBySource)
+			require.NoError(t, err)
+			require.Len(t, ciliumPolicies, 1)
+			assert.Equal(t, test.expected, ciliumPolicies[0].Spec.EndpointSelector.MatchLabels)
+		})
+	}
+}
+
 func TestHandleCiliumEvents_IgnoresTopologyLabels(t *testing.T) {
 	events := []NetworkEvent{
 		makeEvent(false, "prod",
