@@ -148,7 +148,7 @@ func networkPeerKey(e NetworkEvent) (string, error) {
 	default:
 		return "", fmt.Errorf("unknown endpoint kind: %s", e.endpoint.Kind)
 	}
-	return fmt.Sprintf("%s:%d", ret, e.endpoint.Port), nil
+	return fmt.Sprintf("%s:%d/%s", ret, e.endpoint.Port, e.proto), nil
 }
 
 func eventToRule(e NetworkEvent) ([]networkingv1.NetworkPolicyPort, []networkingv1.NetworkPolicyPeer, error) {

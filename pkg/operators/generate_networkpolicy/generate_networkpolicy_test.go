@@ -19,6 +19,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	v1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 
 	"github.com/inspektor-gadget/inspektor-gadget/pkg/types"
 )
@@ -98,6 +100,34 @@ func TestHandleEvents_ResidentNodeIgnored(t *testing.T) {
 	require.Len(t, policies[0].Spec.Egress, 1)
 	assert.Equal(t, "1.2.3.4/32", policies[0].Spec.Egress[0].To[0].IPBlock.CIDR)
 	assert.Empty(t, policies[0].Annotations)
+}
+
+func TestHandleEvents_SamePortDifferentProtocols(t *testing.T) {
+	// DNS servers answer on port 53 over both UDP and TCP.
+	for _, egress := range []bool{true, false} {
+		udp := makeEvent(egress, "prod", map[string]string{"app": "backend"},
+			types.EndpointKindService, "kube-system", map[string]string{"k8s-app": "kube-dns"},
+			"", 53, "UDP")
+		tcp := udp
+		tcp.proto = "TCP"
+
+		policies, err := handleEvents(map[string][]NetworkEvent{
+			localPodKey(udp): {udp, tcp, udp},
+		})
+		require.NoError(t, err)
+		require.Len(t, policies, 1)
+
+		var ports []networkingv1.NetworkPolicyPort
+		for _, rule := range policies[0].Spec.Egress {
+			ports = append(ports, rule.Ports...)
+		}
+		for _, rule := range policies[0].Spec.Ingress {
+			ports = append(ports, rule.Ports...)
+		}
+		require.Len(t, ports, 2)
+		assert.Equal(t, v1.ProtocolTCP, *ports[0].Protocol)
+		assert.Equal(t, v1.ProtocolUDP, *ports[1].Protocol)
+	}
 }
 
 func TestHandleCiliumEvents_IgnoresTopologyLabels(t *testing.T) {
