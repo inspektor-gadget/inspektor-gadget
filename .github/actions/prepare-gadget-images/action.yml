@@ -63,8 +63,12 @@ runs:
           "http://${REGISTRY}/v2/" > /dev/null
 
         # Use an ephemeral passwordless key pair that exists only for this job.
+        # cosign generate-key-pair only creates ECDSA P-256 keys, which are
+        # rejected by ig, so generate an RSA 3072 key and import it.
         export COSIGN_PASSWORD=''
-        cosign generate-key-pair --output-key-prefix "${key_prefix}"
+        openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out "${key_prefix}.pem"
+        cosign import-key-pair --key "${key_prefix}.pem" --output-key-prefix "${key_prefix}"
+        rm -f "${key_prefix}.pem"
 
         gadgets="$(make -s -C gadgets/ list-gadgets)"
         : "${gadgets:?No gadget images to publish}"

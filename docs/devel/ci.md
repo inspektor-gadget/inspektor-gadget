@@ -329,15 +329,19 @@ In this way, forks can still use other parts of the CI without failing, even wit
 ## Sign release artifact
 
 We compute hash sum of all our release artifacts and the file containing these checksums is signed using [`cosign`](https://github.com/sigstore/cosign).
-To sign this file, you will need to create a private key with an associated password:
+To sign this file, you will need to create a private key with an associated password.
+`cosign generate-key-pair` only creates ECDSA P-256 keys, which are not accepted anymore, so generate an RSA 3072 key and import it:
 
 ```bash
-$ cosign generate-key-pair
+$ openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out ig.pem
+$ cosign import-key-pair --key ig.pem
 Enter password for private key:
 Enter password for private key again:
-Private key written to cosign.key
-Public key written to cosign.pub
+Private key written to import-cosign.key
+Public key written to import-cosign.pub
+$ shred -u ig.pem
 ```
 
-You will then need to store the content of `cosign.key` in the `COSIGN_PRIVATE_KEY` and the password you used to create the key in `COSIGN_PASSWORD`.
+You will then need to store the content of `import-cosign.key` in the `COSIGN_PRIVATE_KEY` and the password you used to create the key in `COSIGN_PASSWORD`.
+Then, update `pkg/resources/inspektor-gadget.pub` and all copies of the public key (Helm chart, manifests, documentation) with the content of `import-cosign.pub`.
 Without these secrets, the release job will not be run.
