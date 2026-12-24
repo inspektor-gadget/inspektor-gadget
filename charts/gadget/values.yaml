@@ -133,8 +133,7 @@ clientRole:
   tokenServiceAccounts: []
 
 # -- Labels to be added to all other resources.
-additionalLabels:
-  labels: {}
+additionalLabels: {}
 
 # -- Use the host PID namespace
 hostPID: false
