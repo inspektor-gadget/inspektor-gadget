@@ -401,6 +401,48 @@ By default this field is hidden, but you can use `columns.hidden` to control vis
 
 - `formatters.file_flags.target`: Name of the new field. If the annotation is not set and the source field name has a `_raw` suffix, the target name will be set to the source name without that suffix.
 
+### `gadget_bytes`
+
+A size in bytes will be converted to a human-readable size:
+
+```c
+struct event {
+	gadget_bytes size_raw;
+};
+```
+
+```json
+  "size": "33 kB",
+  "size_raw": 32768,
+```
+
+By default this field is hidden, but you can use `columns.hidden` to control visibility.
+
+#### Annotations
+
+- `formatters.bytes.target`: Name of the new field. If the annotation is not set and the source field name has a `_raw` suffix, the target name will be set to the source name without that suffix.
+
+### `gadget_duration`
+
+A duration in nanoseconds will be converted to a human-readable duration:
+
+```c
+struct event {
+	gadget_duration delta_raw;
+};
+```
+
+```json
+  "delta": "7.50µs",
+  "delta_raw": 7500,
+```
+
+By default this field is hidden, but you can use `columns.hidden` to control visibility.
+
+#### Annotations
+
+- `formatters.duration.target`: Name of the new field. If the annotation is not set and the source field name has a `_raw` suffix, the target name will be set to the source name without that suffix.
+
 ### `gadget_kernel_stack`
 
 Symbolize the kernel stack from `gadget_get_kernel_stack(ctx)` (see [kernel-stack-traces](#kernel-stack-traces)).

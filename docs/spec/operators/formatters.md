@@ -68,6 +68,20 @@ readable" version and then the operator adds the human readable counterpart:
   "flags_raw": 577,
 ```
 
+## Bytes
+
+```json
+  "size": "33 kB",
+  "size_raw": 32768,
+```
+
+## Duration
+
+```json
+  "delta": "7.50µs",
+  "delta_raw": 7500,
+```
+
 Please check the [gadget developer
 documentation](../../gadget-devel/gadget-ebpf-api.md#enriched-types) to learn
 how to use this operator in your gadget.
