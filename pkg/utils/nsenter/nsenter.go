@@ -15,6 +15,7 @@
 package nsenter
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -27,34 +28,132 @@ import (
 	netnsig "github.com/inspektor-gadget/inspektor-gadget/pkg/utils/netns"
 )
 
+type nsOps struct {
+	openOrig   func() (int, error)
+	openTarget func() (int, error)
+	setNS      func(int) error
+	closeNS    func(int) error
+}
+
+type nsResult struct {
+	err        error
+	panicked   bool
+	panicValue any
+	goexited   bool
+}
+
+func runInNamespace(ops nsOps, f func() error) error {
+	done := make(chan nsResult, 1)
+
+	go func() {
+		var res nsResult
+		entered := false
+		restored := false
+		inFunc := false
+		origFD := -1
+		targetFD := -1
+
+		// Lock this helper goroutine to its OS thread so setns only affects
+		// this thread. If restoring the original namespace fails, we
+		// deliberately skip runtime.UnlockOSThread() so the Go runtime
+		// terminates the tainted OS thread when this goroutine exits instead
+		// of returning it to the thread pool.
+		runtime.LockOSThread()
+
+		defer func() {
+			if r := recover(); r != nil {
+				res.panicked = true
+				res.panicValue = r
+			} else if inFunc {
+				res.goexited = true
+			}
+
+			if entered {
+				if err := ops.setNS(origFD); err != nil {
+					restoreErr := fmt.Errorf("restoring original namespace: %w", err)
+					if res.err != nil {
+						res.err = errors.Join(res.err, restoreErr)
+					} else {
+						res.err = restoreErr
+					}
+				} else {
+					restored = true
+				}
+			}
+
+			if targetFD >= 0 {
+				_ = ops.closeNS(targetFD)
+			}
+			if origFD >= 0 {
+				_ = ops.closeNS(origFD)
+			}
+
+			if !entered || restored {
+				runtime.UnlockOSThread()
+			}
+
+			done <- res
+		}()
+
+		var err error
+		origFD, err = ops.openOrig()
+		if err != nil {
+			origFD = -1
+			res.err = fmt.Errorf("getting current namespace: %w", err)
+			return
+		}
+
+		targetFD, err = ops.openTarget()
+		if err != nil {
+			targetFD = -1
+			res.err = err
+			return
+		}
+
+		if err = ops.setNS(targetFD); err != nil {
+			res.err = err
+			return
+		}
+		entered = true
+
+		inFunc = true
+		res.err = f()
+		inFunc = false
+	}()
+
+	res := <-done
+	if res.panicked {
+		panic(res.panicValue)
+	}
+	if res.goexited {
+		runtime.Goexit()
+	}
+	return res.err
+}
+
 // NetnsEnter enters the network namespace of a process and executes the provided function
 func NetnsEnter(pid int, f func() error) error {
 	if pid == 0 {
 		return f()
 	}
 
-	// Lock the OS Thread so we don't accidentally switch namespaces
-	runtime.LockOSThread()
-	defer runtime.UnlockOSThread()
-
-	// Save the current network namespace
-	origns, _ := netns.Get()
-	defer origns.Close()
-
-	netnsHandle, err := netnsig.GetFromPidWithAltProcfs(pid, host.HostProcFs)
-	if err != nil {
-		return err
-	}
-	defer netnsHandle.Close()
-	err = netns.Set(netnsHandle)
-	if err != nil {
-		return err
-	}
-
-	// Switch back to the original namespace
-	defer netns.Set(origns)
-
-	return f()
+	return runInNamespace(nsOps{
+		openOrig: func() (int, error) {
+			h, err := netns.Get()
+			return int(h), err
+		},
+		openTarget: func() (int, error) {
+			h, err := netnsig.GetFromPidWithAltProcfs(pid, host.HostProcFs)
+			return int(h), err
+		},
+		setNS: func(fd int) error {
+			return netns.Set(netns.NsHandle(fd))
+		},
+		closeNS: func(fd int) error {
+			h := netns.NsHandle(fd)
+			return h.Close()
+		},
+	}, f)
 }
 
 // CgroupnsEnter enters the cgroup namespace of a process and executes the provided function
@@ -63,31 +162,18 @@ func CgroupnsEnter(pid int, f func() error) error {
 		return f()
 	}
 
-	// Lock the OS Thread so we don't accidentally switch namespaces
-	runtime.LockOSThread()
-	defer runtime.UnlockOSThread()
-
-	// Save the current cgroup namespace
-	origCgroupPath := filepath.Join("/proc", fmt.Sprint(os.Getpid()), "task", fmt.Sprint(unix.Gettid()), "ns", "cgroup")
-	origns, err := unix.Open(origCgroupPath, unix.O_RDONLY|unix.O_CLOEXEC, 0)
-	if err != nil {
-		return err
-	}
-	defer unix.Close(origns)
-
-	newCgroupPath := filepath.Join(host.HostProcFs, fmt.Sprint(pid), "ns", "cgroup")
-	cgroupnsHandle, err := unix.Open(newCgroupPath, unix.O_RDONLY|unix.O_CLOEXEC, 0)
-	if err != nil {
-		return err
-	}
-	defer unix.Close(cgroupnsHandle)
-	err = unix.Setns(cgroupnsHandle, unix.CLONE_NEWCGROUP)
-	if err != nil {
-		return err
-	}
-
-	// Switch back to the original namespace
-	defer unix.Setns(origns, unix.CLONE_NEWCGROUP)
-
-	return f()
+	return runInNamespace(nsOps{
+		openOrig: func() (int, error) {
+			origCgroupPath := filepath.Join("/proc", fmt.Sprint(os.Getpid()), "task", fmt.Sprint(unix.Gettid()), "ns", "cgroup")
+			return unix.Open(origCgroupPath, unix.O_RDONLY|unix.O_CLOEXEC, 0)
+		},
+		openTarget: func() (int, error) {
+			newCgroupPath := filepath.Join(host.HostProcFs, fmt.Sprint(pid), "ns", "cgroup")
+			return unix.Open(newCgroupPath, unix.O_RDONLY|unix.O_CLOEXEC, 0)
+		},
+		setNS: func(fd int) error {
+			return unix.Setns(fd, unix.CLONE_NEWCGROUP)
+		},
+		closeNS: unix.Close,
+	}, f)
 }
