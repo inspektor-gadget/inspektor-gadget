@@ -21,6 +21,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	gadgettesting "github.com/inspektor-gadget/inspektor-gadget/gadgets/testing"
+	"github.com/inspektor-gadget/inspektor-gadget/pkg/container-utils/testutils"
 	igtesting "github.com/inspektor-gadget/inspektor-gadget/pkg/testing"
 	"github.com/inspektor-gadget/inspektor-gadget/pkg/testing/containers"
 	igrunner "github.com/inspektor-gadget/inspektor-gadget/pkg/testing/ig"
@@ -68,6 +69,16 @@ func TestContainerFiltering(t *testing.T) {
 	var testingOpts []igtesting.Option
 	commonDataOpts := []utils.CommonDataOption{utils.WithContainerImageName(containerImage), utils.WithContainerID(testContainer.ID())}
 
+	// CRI-O exposes a composite runtime name and also reports pod metadata.
+	runtimeName := containerName
+	if crio, ok := testContainer.Container.(*testutils.CrioContainer); ok {
+		runtimeName = crio.RuntimeName()
+		commonDataOpts = append(commonDataOpts, func(data *utils.CommonData) {
+			data.K8s.PodName = containerName
+			data.K8s.ContainerName = containerName
+			data.K8s.Namespace = "default"
+		})
+	}
 	switch utils.CurrentTestComponent {
 	case utils.IgLocalTestComponent:
 		runnerOpts = append(runnerOpts, igrunner.WithFlags(fmt.Sprintf("-r=%s", utils.Runtime)))
@@ -91,7 +102,7 @@ func TestContainerFiltering(t *testing.T) {
 	default:
 		runnerOpts = append(runnerOpts,
 			igrunner.WithFlags(
-				fmt.Sprintf("--runtime-containername=%s", containerName),
+				fmt.Sprintf("--runtime-containername=%s", runtimeName),
 			),
 		)
 	}
@@ -99,7 +110,7 @@ func TestContainerFiltering(t *testing.T) {
 	runnerOpts = append(runnerOpts, igrunner.WithValidateOutput(
 		func(t *testing.T, output string) {
 			expectedContainer := &containerFilteringEvent{
-				CommonData: utils.BuildCommonData(containerName, commonDataOpts...),
+				CommonData: utils.BuildCommonData(runtimeName, commonDataOpts...),
 			}
 
 			normalize := func(e *containerFilteringEvent) {

@@ -2199,7 +2199,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runtime: [docker, containerd]
+        runtime: [docker, containerd, cri-o]
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
@@ -2251,10 +2251,26 @@ jobs:
           # GPU_EBPF_BRIDGE=gpu-ebpf-bridge resolves it under sudo.
           CGO_ENABLED=0 go build -o gpu-ebpf-bridge ./cmd/gpu-ebpf-bridge
           sudo mv gpu-ebpf-bridge /usr/local/bin/gpu-ebpf-bridge
+    - name: Set up standalone CRI-O
+      if: matrix.runtime == 'cri-o'
+      shell: bash
+      working-directory: ${{ runner.temp }}
+      run: |
+        curl -fsSL --retry 3 -o cri-o.deb https://download.opensuse.org/repositories/isv:/cri-o:/stable:/v1.36/deb/amd64/cri-o_1.36.0-1.1_amd64.deb
+        echo "fd5c3620a602b6da2fb0f07e186570a8e43a49353ccf6af48b7c1970d679f085  cri-o.deb" | sha256sum -c -
+        curl -fsSL --retry 3 -o cni.tgz https://github.com/containernetworking/plugins/releases/download/v1.7.1/cni-plugins-linux-amd64-v1.7.1.tgz
+        echo "1a28a0506bfe5bcdc981caf1a49eeab7e72da8321f1119b7be85f22621013098  cni.tgz" | sha256sum -c -
+        sudo mkdir -p /opt/cni/bin
+        sudo tar -xzf cni.tgz -C /opt/cni/bin ./bridge ./host-local ./loopback
+        sudo apt-get install -y --no-install-recommends ./cri-o.deb
+        sudo mv /etc/cni/net.d/10-crio-bridge.conflist{.disabled,}
+        sudo systemctl restart crio
+        sudo test -S /run/crio/crio.sock
     - name: Gadgets tests
       id: gadgets-tests
       shell: bash
       env:
+        IG_RUNTIME: ${{ matrix.runtime }}
         GADGET_REPOSITORY: ${{ github.event_name == 'pull_request' && steps.gadget-images.outputs.gadget-repository || steps.set-repo-determine-image-tag.outputs.gadget-repository }}
         GADGET_TAG: ${{ steps.set-repo-determine-image-tag.outputs.gadget-tag }}
         IG_PUBLIC_KEY: ${{ steps.gadget-images.outputs.gadget-public-key }}
@@ -2272,10 +2288,12 @@ jobs:
           if [[ -n "${INSECURE_REGISTRY}" ]]; then
             ig_flags+=" --insecure-registries=${INSECURE_REGISTRY}"
           fi
-          make \
-          IG_FLAGS="${ig_flags}" \
-          IG_RUNTIME=${{ matrix.runtime }} \
-          -C gadgets/ test-local -o build |& tee gadgets-tests.log & wait $!
+          targets=(test-local -o build)
+          if [[ "$IG_RUNTIME" == "cri-o" ]]; then
+            # Start with a local test that checks both filtering and CRI-O metadata.
+            targets=(ci/container_filtering/test-integration -o ci/container_filtering IG_PATH=ig)
+          fi
+          make -C gadgets/ IG_FLAGS="${ig_flags}" "${targets[@]}" |& tee gadgets-tests.log & wait $!
     - name: Prepare and publish test reports
       if: always()
       continue-on-error: true
