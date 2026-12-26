@@ -55,7 +55,7 @@ spec:
       labels:
         k8s-app: container-hook
     spec:
-      serviceAccount: container-hook
+      serviceAccountName: container-hook
       hostPID: false
       hostNetwork: false
       containers:
