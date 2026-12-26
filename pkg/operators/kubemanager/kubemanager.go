@@ -551,13 +551,11 @@ func (m *KubeManagerInstance) Stop(gadgetCtx operators.GadgetContext) error {
 }
 
 func (m *KubeManagerInstance) Close(gadgetCtx operators.GadgetContext) error {
-	m.manager.tracerCollection.RemoveTracer(m.id)
-
 	if m.containersPublisher != nil {
 		m.containersPublisher.Unsubscribe()
 	}
 
-	return nil
+	return m.PostGadgetRun()
 }
 
 var KubeManagerOperator *KubeManager
