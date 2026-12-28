@@ -137,6 +137,17 @@ func TestTraceSNI_IPv6(t *testing.T) {
 	// Use a small TLS 1.2 ClientHello so the SNI fits in one TCP segment.
 	const workload = `
 set -eu
+echo '=== IPv6 loopback diagnostics ==='
+ip link show dev lo || true
+ip -6 addr show dev lo || true
+ip -6 route show table local || true
+for iface in lo all default; do
+	path="/proc/sys/net/ipv6/conf/$iface/disable_ipv6"
+	printf '%s: ' "$path"
+	cat "$path" 2>&1 || true
+done
+echo '=== End IPv6 loopback diagnostics ==='
+
 openssl req -x509 -newkey rsa:2048 -keyout /tmp/key.pem -out /tmp/cert.pem \
 	-days 1 -nodes -subj "/CN=$sni" >/tmp/cert.log 2>&1 || { cat /tmp/cert.log >&2; exit 1; }
 ln -s "$(command -v openssl)" /tmp/sni-client
