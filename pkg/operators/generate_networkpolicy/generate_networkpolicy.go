@@ -152,7 +152,7 @@ func networkPeerKey(e NetworkEvent) (string, error) {
 }
 
 func eventToRule(e NetworkEvent) ([]networkingv1.NetworkPolicyPort, []networkingv1.NetworkPolicyPeer, error) {
-	port := intstr.FromInt(int(e.endpoint.Port))
+	port := intstr.FromInt32(int32(e.endpoint.Port))
 	protocol := v1.Protocol(e.proto)
 	ports := []networkingv1.NetworkPolicyPort{
 		{
