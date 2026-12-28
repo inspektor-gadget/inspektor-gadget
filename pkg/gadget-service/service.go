@@ -31,6 +31,7 @@ import (
 	"github.com/inspektor-gadget/inspektor-gadget/pkg/gadget-service/api"
 	apihelpers "github.com/inspektor-gadget/inspektor-gadget/pkg/gadget-service/api-helpers"
 	"github.com/inspektor-gadget/inspektor-gadget/pkg/gadget-service/auth"
+	"github.com/inspektor-gadget/inspektor-gadget/pkg/gadget-service/catalog"
 	instancemanager "github.com/inspektor-gadget/inspektor-gadget/pkg/gadget-service/instance-manager"
 	"github.com/inspektor-gadget/inspektor-gadget/pkg/gadget-service/store"
 	"github.com/inspektor-gadget/inspektor-gadget/pkg/logger"
@@ -44,6 +45,8 @@ import (
 )
 
 type RunConfig struct {
+	CatalogProvider catalog.Provider
+
 	// SocketType can be either unix or tcp
 	SocketType string
 
@@ -235,6 +238,9 @@ func (s *Service) Run(runConfig RunConfig, serverOptions ...grpc.ServerOption) e
 	server := grpc.NewServer(serverOptions...)
 	api.RegisterBuiltInGadgetManagerServer(server, s)
 	api.RegisterGadgetManagerServer(server, s)
+	if runConfig.CatalogProvider != nil {
+		api.RegisterGadgetCatalogManagerServer(server, &catalogService{provider: runConfig.CatalogProvider})
+	}
 
 	if s.store != nil {
 		api.RegisterGadgetInstanceManagerServer(server, s)

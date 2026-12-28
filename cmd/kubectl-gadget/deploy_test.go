@@ -89,6 +89,18 @@ func TestApplyConfigToConfgMap(t *testing.T) {
 			wantContains:  []string{"disallow-pulling: true"},
 		},
 		{
+			name:          "daemon config adds a custom catalog alongside the defaults",
+			cm:            makeCM("default-catalog: [{gadget: trace_open}]\n"),
+			configContent: "catalog: [{gadget: registry.example.com/custom:v1}]\n",
+			wantContains:  []string{"default-catalog:", "gadget: trace_open", "gadget: registry.example.com/custom:v1"},
+		},
+		{
+			name:          "daemon config can disable the default catalog",
+			cm:            makeCM("default-catalog: [{gadget: trace_open}]\n"),
+			configContent: "default-catalog: []\ncatalog: [{gadget: registry.example.com/custom:v1}]\n",
+			wantContains:  []string{"default-catalog: []", "gadget: registry.example.com/custom:v1"},
+		},
+		{
 			name: "flag overrides configmap",
 			cm:   makeCM("operator:\n  oci:\n    disallow-pulling: false\n"),
 			flagSetup: func(fs *pflag.FlagSet) {

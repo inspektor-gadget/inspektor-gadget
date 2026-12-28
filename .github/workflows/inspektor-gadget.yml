@@ -1619,6 +1619,12 @@ jobs:
       uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
       with:
         version: ${{ env.HELM_VERSION }}
+    # needed by "make generate-manifests" to regenerate the gadget catalog
+    - name: Setup go
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version: ${{ env.GO_VERSION }}
+        cache: ${{ env.IS_RELEASE == 'false' }} # zizmor: ignore[cache-poisoning]
     # chart version needs to be semver compliant so we remove the leading 'v'
     - name: Set Chart Version for release
       if: env.IS_RELEASE == 'true'
@@ -1631,12 +1637,13 @@ jobs:
         IMAGE_TAG: ${{ steps.set-repo-determine-image-tag.outputs.image-tag }}
       run: |
         make -C charts lint
-    - name: Detect changes for deploy.yaml
+    - name: Detect changes for deploy.yaml and the gadget catalog
       run: |
         make generate-manifests
         changes="$(git status --porcelain)"
         if [ -n "$changes" ] ; then
           echo "$changes"
+          echo "::error::Generated files are out of date. Did you add or change a gadget? Run 'make generate-manifests' and commit the result."
           exit 1
         fi
     - name: Package Helm charts
