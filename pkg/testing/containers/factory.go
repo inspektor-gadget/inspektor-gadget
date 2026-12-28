@@ -34,6 +34,8 @@ func NewContainerFactory(containerRuntime string) (ContainerFactory, error) {
 		return &DockerManager{}, nil
 	case types.RuntimeNameContainerd:
 		return &ContainerdManager{}, nil
+	case types.RuntimeNamePodman:
+		return &PodmanManager{}, nil
 	default:
 		if containerRuntime == RuntimeKubernetes {
 			return &K8sManager{}, nil

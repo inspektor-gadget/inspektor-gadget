@@ -164,12 +164,21 @@ if no `CONTAINER_RUNTIME` is specified `docker` will be used as a default runtim
 #### Non-Kubernetes
 
 The `ig` integration tests for non-Kubernetes containers directly interact
-with container runtime. The tests assume that you already have the desired container
-runtime installed. Currently supported runtime is `docker` only, You can run the test using:
+with the container runtime directly. The tests assume that you already have the desired
+container runtime installed. Supported runtimes are `docker`, `containerd`, and `podman`.
+For Podman, make sure its Docker-compatible API socket is running. On Linux, you can start
+the rootful socket with `sudo systemctl enable --now podman.socket`.
+
+Run the tests using:
 
 ```bash
 $ make -C integration/ig/non-k8s test-docker
+$ make -C integration/ig/non-k8s test-containerd
+$ make -C integration/ig/non-k8s test-podman
 ```
+
+The Podman test target defaults to `/run/podman/podman.sock`. Override it with
+`PODMAN_SOCKET=/path/to/podman.sock` when your Podman API socket is at another path.
 
 ### Benchmarks
 
