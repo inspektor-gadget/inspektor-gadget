@@ -89,10 +89,11 @@ func newTraceSNIStep(t *testing.T, tc testCase) (igtesting.TestStep, []igtesting
 		runnerOpts = append(runnerOpts, igrunner.WithFlags(fmt.Sprintf("-r=%s", utils.Runtime), "--timeout=5"))
 	case utils.KubectlGadgetTestComponent:
 		runnerOpts = append(runnerOpts, igrunner.WithFlags(fmt.Sprintf("-n=%s", ns), "--timeout=5"))
-		testingOpts = append(testingOpts, igtesting.WithCbBeforeCleanup(utils.PrintLogsFn(ns)))
+		printLogs := utils.PrintLogsFn(ns)
 		if tc.logWorkload {
-			testingOpts = append(testingOpts, igtesting.WithCbBeforeCleanup(func(t *testing.T) {
+			printLogs = func(t *testing.T) {
 				if t.Failed() {
+					utils.PrintLogsFn(ns)(t)
 					return
 				}
 				logs, err := exec.Command("kubectl", "--request-timeout=15s", "-n", ns, "logs", "-l", "run="+containerName, "--tail=-1").CombinedOutput()
@@ -100,8 +101,9 @@ func newTraceSNIStep(t *testing.T, tc testCase) (igtesting.TestStep, []igtesting
 					t.Logf("Could not read IPv6 workload logs: %v", err)
 				}
 				t.Log(string(logs))
-			}))
+			}
 		}
+		testingOpts = append(testingOpts, igtesting.WithCbBeforeCleanup(printLogs))
 		commonDataOpts = append(commonDataOpts, utils.WithK8sNamespace(ns))
 	}
 
