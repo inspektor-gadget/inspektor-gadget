@@ -16,6 +16,7 @@ package tests
 
 import (
 	"fmt"
+	"os/exec"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -44,6 +45,7 @@ type testCase struct {
 	containerCmd   string
 	expectedProc   utils.Process
 	expectedName   string
+	logWorkload    bool
 }
 
 func newTraceSNIStep(t *testing.T, tc testCase) (igtesting.TestStep, []igtesting.Option) {
@@ -88,6 +90,18 @@ func newTraceSNIStep(t *testing.T, tc testCase) (igtesting.TestStep, []igtesting
 	case utils.KubectlGadgetTestComponent:
 		runnerOpts = append(runnerOpts, igrunner.WithFlags(fmt.Sprintf("-n=%s", ns), "--timeout=5"))
 		testingOpts = append(testingOpts, igtesting.WithCbBeforeCleanup(utils.PrintLogsFn(ns)))
+		if tc.logWorkload {
+			testingOpts = append(testingOpts, igtesting.WithCbBeforeCleanup(func(t *testing.T) {
+				if t.Failed() {
+					return
+				}
+				logs, err := exec.Command("kubectl", "--request-timeout=15s", "-n", ns, "logs", "-l", "run="+containerName, "--tail=-1").CombinedOutput()
+				if err != nil {
+					t.Logf("Could not read IPv6 workload logs: %v", err)
+				}
+				t.Log(string(logs))
+			}))
+		}
 		commonDataOpts = append(commonDataOpts, utils.WithK8sNamespace(ns))
 	}
 
@@ -177,6 +191,7 @@ wait "$server_pid"
 		containerCmd:   "sni=" + serverName + workload,
 		expectedProc:   utils.BuildProc("sni-client", 0, 0),
 		expectedName:   serverName,
+		logWorkload:    true,
 	}
 
 	traceSNICmd, testingOpts := newTraceSNIStep(t, tc)

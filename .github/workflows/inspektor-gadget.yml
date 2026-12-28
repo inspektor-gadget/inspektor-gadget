@@ -2622,16 +2622,36 @@ jobs:
         shell: bash
         run: |
             echo "CLUSTER_NAME=${GKE_CLUSTER_PREFIX}${{ matrix.flavor.arch }}-${RANDOM}" >> $GITHUB_ENV
+      - name: Create temporary dual-stack VPC and subnet
+        if: matrix.flavor.arch == 'amd64'
+        id: dual-stack-network
+        env:
+          CLOUDSDK_CORE_PROJECT: ${{ secrets.GKE_PROJECT }}
+          REGION: ${{ matrix.flavor.region }}
+        run: |
+          network="ig-gke-ipv6-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          gcloud compute networks create "$network" --subnet-mode=custom --enable-ula-internal-ipv6
+          echo "network=$network" >> "$GITHUB_OUTPUT"
+          gcloud compute networks subnets create "$network" --network="$network" \
+            --region="$REGION" --range=10.64.0.0/20 --stack-type=IPV4_IPV6 --ipv6-access-type=INTERNAL
+          echo "subnet=$network" >> "$GITHUB_OUTPUT"
       - name: Create GKE cluster
+        id: create-gke-cluster
+        env:
+          DUAL_STACK_NETWORK: ${{ steps.dual-stack-network.outputs.network }}
+          DUAL_STACK_SUBNET: ${{ steps.dual-stack-network.outputs.subnet }}
         run: |
           # arm64 machine types are only available in zones (us-central1-a, us-central1-b, us-central1-f, us-central1-d) in us-central1 region
-          extra_args=""
+          extra_args=()
           if [ ${{ matrix.flavor.arch }} = "arm64" ]; then
-                extra_args="--node-locations us-central1-a,us-central1-b,us-central1-f"
+            extra_args+=(--node-locations us-central1-a,us-central1-b,us-central1-f)
+          else
+            extra_args+=(--enable-ip-alias --enable-dataplane-v2 --stack-type=ipv4-ipv6
+              --network="$DUAL_STACK_NETWORK" --subnetwork="$DUAL_STACK_SUBNET")
           fi
 
           gcloud container clusters create ${CLUSTER_NAME} --project ${{ secrets.GKE_PROJECT }} \
-            --region ${{ matrix.flavor.region }} --machine-type ${{ matrix.flavor.machine_type }} --num-nodes 1 --disk-size 50 $extra_args
+            --region ${{ matrix.flavor.region }} --machine-type ${{ matrix.flavor.machine_type }} --num-nodes 1 --disk-size 50 "${extra_args[@]}"
       - name: Set GKE cluster ${{ env.CLUSTER_NAME }} context
         uses: google-github-actions/get-gke-credentials@3da1e46a907576cefaa90c484278bb5b259dd395 # v3.0.0
         with:
@@ -2654,7 +2674,7 @@ jobs:
           gadget_tag: ${{ steps.set-repo-determine-image-tag.outputs.gadget-tag }}
           test_summary_suffix: "GKE-${{ matrix.flavor.arch }}"
       - name: Delete GKE cluster
-        if: always()
+        if: always() && (steps.create-gke-cluster.outcome == 'success' || steps.create-gke-cluster.outcome == 'failure' || steps.create-gke-cluster.outcome == 'cancelled')
         # default shell is "bash -e {0}" which will fail-fast if the command returns a non-zero exit code
         # See: https://docs.github.com/en/actions/using-workflows/workflow-syntax-for-github-actions#jobsjob_idstepsshell
         shell: bash {0}
@@ -2666,7 +2686,23 @@ jobs:
             echo "cluster has an ongoing operation, waiting for all operations to finish"
             sleep 15
           done
-          gcloud container clusters delete --project ${{ secrets.GKE_PROJECT }} --region ${{ matrix.flavor.region }} ${CLUSTER_NAME} --async --quiet
+          delete_args=(--async)
+          if [ ${{ matrix.flavor.arch }} = "amd64" ]; then
+            delete_args=()
+          fi
+          gcloud container clusters delete --project ${{ secrets.GKE_PROJECT }} --region ${{ matrix.flavor.region }} ${CLUSTER_NAME} "${delete_args[@]}" --quiet
+      - name: Delete temporary dual-stack VPC and subnet
+        if: always() && steps.dual-stack-network.outputs.network != ''
+        env:
+          CLOUDSDK_CORE_PROJECT: ${{ secrets.GKE_PROJECT }}
+          REGION: ${{ matrix.flavor.region }}
+          NETWORK: ${{ steps.dual-stack-network.outputs.network }}
+          SUBNET: ${{ steps.dual-stack-network.outputs.subnet }}
+        run: |
+          if [ -n "$SUBNET" ]; then
+            gcloud compute networks subnets delete "$SUBNET" --region="$REGION" --quiet
+          fi
+          gcloud compute networks delete "$NETWORK" --quiet
 
   test-integration-minikube:
     name: Integr. tests
