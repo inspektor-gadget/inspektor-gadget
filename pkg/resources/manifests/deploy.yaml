@@ -343,6 +343,11 @@ data:
             - tcpretrans
             - network
             - tcp
+        - gadget: trace_tls
+          description: Trace TLS handshakes and report their cryptographic configuration
+          tags:
+            - trace
+            - tls
         - gadget: traceloop
           description: syscalls flight recorder
           tags:
