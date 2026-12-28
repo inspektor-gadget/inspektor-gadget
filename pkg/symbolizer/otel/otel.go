@@ -290,56 +290,68 @@ func (o *otelResolverInstance) Resolve(task symbolizer.Task, stackQueries []symb
 		return nil, nil
 	}
 
-	// Collect user (non-kernel) frames from the otel profiler.
-	type userFrame struct {
-		functionName string
-	}
-	var userFrames []userFrame
+	// Collect user (non-kernel, non-error) frames in a single pass.
+	// Track real function names separately from synthetic fileName+0xoffset
+	// fallbacks so native-only short/equal stacks still let symtab/debuginfod run.
+	result := make([]symbolizer.StackItemResponse, 0, len(frames))
+	hasFunctionName := false
+	hasMapping := false
 	for _, f := range frames {
 		v := f.Value()
-		if v.Type == libpf.KernelFrame {
+		if v.Type == libpf.KernelFrame || v.Type.IsError() {
 			continue
 		}
-		name := v.FunctionName.String()
-		if name == "" && v.Mapping.Valid() {
-			fileName := v.Mapping.Value().File.Value().FileName.String()
-			if fileName != "" {
-				name = fmt.Sprintf("%s+0x%x", fileName, uint64(v.AddressOrLineno))
+		if name := v.FunctionName.String(); name != "" {
+			hasFunctionName = true
+			result = append(result, symbolizer.StackItemResponse{Symbol: name, Found: true})
+			log.Debugf("OtelResolverInstance.Resolve: resolved frame %d: %s", len(result)-1, name)
+			continue
+		}
+		if v.Mapping.Valid() {
+			if fileName := v.Mapping.Value().File.Value().FileName.String(); fileName != "" {
+				hasMapping = true
+				result = append(result, symbolizer.StackItemResponse{
+					Symbol: fmt.Sprintf("%s+0x%x", fileName, uint64(v.AddressOrLineno)),
+					Found:  true,
+				})
+				continue
 			}
 		}
-		userFrames = append(userFrames, userFrame{
-			functionName: name,
-		})
+		// Defer setting Found: true until we know this slice replaces stackResponses,
+		// so the in-place native-only fallback never hides stackQueries[i].Addr.
+		symbol := "[unknown]"
+		if v.AddressOrLineno != 0 {
+			symbol = fmt.Sprintf("0x%x", uint64(v.AddressOrLineno))
+		}
+		result = append(result, symbolizer.StackItemResponse{Symbol: symbol, Found: false})
 	}
 
 	log.Debugf("OtelResolverInstance.Resolve: otel has %d user frames, native stack has %d entries",
-		len(userFrames), len(stackResponses))
+		len(result), len(stackResponses))
 
-	// The otel profiler captures the full interpreted stack (e.g., 20 Python
-	// frames) while bpf_get_stackid only sees the native C stack (e.g., 2
-	// CPython interpreter frames). When otel has more frames, build a new
-	// response of the right size and return it as a replacement.
-	result := stackResponses
-	if len(userFrames) > len(stackResponses) {
-		result = make([]symbolizer.StackItemResponse, len(userFrames))
+	if !hasFunctionName && !hasMapping {
+		return nil, nil
 	}
 
-	for i, uf := range userFrames {
-		if i >= len(result) {
-			break
-		}
-		if uf.functionName != "" {
-			result[i].Symbol = uf.functionName
+	// Replace stackResponses whenever OTel resolved real function names
+	// (interpreted/JIT/Go stacks of any length) or unwound deeper than native FP.
+	if hasFunctionName || len(result) > len(stackResponses) {
+		// Mark every slot Found inside a replacement slice so ustack.go does not
+		// splice alreadyKnownSymbols[i] (and non-empty Symbol prevents fallback
+		// to stackQueries[i].Addr).
+		for i := range result {
 			result[i].Found = true
-			log.Debugf("OtelResolverInstance.Resolve: resolved frame %d: %s", i, uf.functionName)
 		}
+		return result, nil
 	}
 
-	// Return non-nil replacement only if we built a new, larger slice.
-	// This signals the orchestrator to use otel's stack and skip remaining
-	// resolvers (native addresses don't correspond to these frames).
-	if len(userFrames) > len(stackResponses) {
-		return result, nil
+	// Native-only fallback (mapping offsets only, length <= stackResponses):
+	// fill in mapped frames and return nil so symtab/debuginfod can upgrade any
+	// slot while unmapped slots stay empty for ustack.go's native PC fallback.
+	for i, item := range result {
+		if item.Found {
+			stackResponses[i] = item
+		}
 	}
 	return nil, nil
 }
