@@ -8,7 +8,7 @@ tags:
   - filesystem
   - latency
 datasources:
-  malloc:
+  fsslower:
     fields:
       delta_raw:
         annotations:
