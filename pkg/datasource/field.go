@@ -127,9 +127,11 @@ func WithFlags(flags FieldFlag) FieldOption {
 	}
 }
 
+// WithAnnotations sets annotations on the field. Default annotations, like
+// columns.ellipsis, are kept unless they are set in annotations as well.
 func WithAnnotations(annotations map[string]string) FieldOption {
 	return func(f *field) {
-		f.Annotations = maps.Clone(annotations)
+		maps.Copy(f.Annotations, annotations)
 	}
 }
 
