@@ -169,6 +169,8 @@ datasources:
       pq_key_exchange:
         annotations:
           description: Whether the negotiated key exchange is post-quantum
+          columns.width: 15
+          columns.maxwidth: 15
       complete:
         annotations:
           description: Whether the handshake was fully observed
