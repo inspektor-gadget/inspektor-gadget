@@ -133,6 +133,7 @@ int main() {
 	case utils.IgLocalTestComponent:
 		runnerOpts = append(runnerOpts, igrunner.WithFlags(
 			fmt.Sprintf("-r=%s", utils.Runtime),
+			fmt.Sprintf("-c=%s", containerName),
 			"--collect-ustack=true",
 			"--audit-only=true",
 		))
