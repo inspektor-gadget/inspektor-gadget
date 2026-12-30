@@ -89,8 +89,19 @@ func gadgetPreStart() int32 {
 		return 1
 	}
 
-	// keep in sync with SYSCALLS_MAP_VALUE_SIZE in program.bpf.c
-	syscallsBuffer := make([]byte, 500+1)
+	// keep in sync with SYSCALLS_COUNT and SYSCALLS_MAP_VALUE_FOOTER_SIZE in program.bpf.c
+	const (
+		syscallsCount      = 500
+		syscallsFooterSize = 1
+	)
+	syscallsBuffer := make([]byte, syscallsCount+syscallsFooterSize)
+
+	// Match the host architecture recorded by program.bpf.c (which drops x86
+	// compat/i386 and id >= SYSCALLS_COUNT events).
+	architectures := []string{"SCMP_ARCH_X86_64"}
+	if prctlID, err := api.GetSyscallID("prctl"); err == nil && prctlID == 167 {
+		architectures = []string{"SCMP_ARCH_AARCH64"}
+	}
 
 	err = syscallds.SubscribeArray(func(source api.DataSource, dataArr api.DataArray) error {
 		// Get all fields sent by ebpf
@@ -132,7 +143,7 @@ func gadgetPreStart() int32 {
 			}
 
 			syscallStrings := make([]string, 0)
-			for i := range syscallsBuffer {
+			for i := 0; i < syscallsCount; i++ {
 				if syscallsBuffer[i] > 0 {
 					syscallName, err := api.GetSyscallName(uint16(i))
 					if err != nil {
@@ -149,11 +160,7 @@ func gadgetPreStart() int32 {
 
 			profile := SeccompProfile{
 				DefaultAction: "SCMP_ACT_ERRNO",
-				Architectures: []string{
-					"SCMP_ARCH_X86_64",
-					"SCMP_ARCH_X86",
-					"SCMP_ARCH_X32",
-				},
+				Architectures: architectures,
 				Syscalls: []Syscalls{
 					{
 						Names:  syscallStrings,
