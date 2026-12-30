@@ -193,7 +193,12 @@ func (cc *ContainerCollection) RemoveContainer(id string) {
 	// subscribers might need to use the different collection's lookups during
 	// the notification handler, and they expect the container to still be
 	// present.
-	cc.containers.Delete(id)
+	if _, deleted := cc.containers.LoadAndDelete(id); deleted {
+		// RemoveContainer() can run concurrently for the same container (e.g.
+		// from a hook and the fallback pod informer): only the caller that
+		// removed it releases its mount namespace.
+		container.releaseMntNs()
+	}
 
 	// Make this operation atomic, as RemoveContainer() could be called concurrently, which could result in
 	// dirty map contents

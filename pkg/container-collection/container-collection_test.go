@@ -17,6 +17,7 @@ package containercollection
 import (
 	"fmt"
 	"math/rand"
+	"sync"
 	"testing"
 	"time"
 
@@ -100,6 +101,50 @@ func TestAddContainerClosesRejectedDuplicate(t *testing.T) {
 			return err == unix.EBADF
 		}, time.Second, 10*time.Millisecond)
 	}
+}
+
+// TestRemoveContainerReleasesMountNamespace checks that a removed container
+// does not keep its mount namespace while it is cached: the namespace would
+// keep the container's volumes mounted after the kubelet unmounted them.
+func TestRemoveContainerReleasesMountNamespace(t *testing.T) {
+	// A pipe stands for a namespace reference: once its read end is closed,
+	// writing to the other end fails with EPIPE. Unlike EBADF on the read end,
+	// this does not depend on the fd number staying unused.
+	newPipe := func() []int {
+		p := make([]int, 2)
+		require.NoError(t, unix.Pipe(p))
+		t.Cleanup(func() { unix.Close(p[1]) })
+		return p
+	}
+	released := func(p []int) bool {
+		_, err := unix.Write(p[1], []byte{0})
+		return err == unix.EPIPE
+	}
+	mntPipe := newPipe()
+	netPipe := newPipe()
+
+	cc := ContainerCollection{cachedContainers: &sync.Map{}}
+	cc.AddContainer(&Container{
+		Runtime: RuntimeMetadata{
+			BasicRuntimeMetadata: types.BasicRuntimeMetadata{ContainerID: "container"},
+		},
+		mntNsFd: mntPipe[0],
+		netNsFd: netPipe[0],
+	})
+
+	cc.RemoveContainer("container")
+	// A second removal, as from another hook, must not close it again.
+	cc.RemoveContainer("container")
+
+	require.Eventually(t, func() bool { return released(mntPipe) }, time.Second, 10*time.Millisecond,
+		"the mount namespace must be released when the container is removed")
+	require.False(t, released(netPipe), "the net namespace must be kept while the container is cached")
+
+	cached, ok := cc.cachedContainers.Load("container")
+	require.True(t, ok, "the removed container must be cached")
+	cached.(*Container).close()
+	require.Eventually(t, func() bool { return released(netPipe) }, time.Second, 10*time.Millisecond,
+		"the net namespace must be released when the container leaves the cache")
 }
 
 func TestCloseRunsCleanupWithoutCollectionLock(t *testing.T) {

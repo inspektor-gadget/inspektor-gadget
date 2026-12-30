@@ -71,6 +71,8 @@ type Container struct {
 	// kernel doesn't reuse the inode id before we get rid of this container. This logic avoids
 	// a race condition when the ns inode id is reused by a new container and we erroneously
 	// pick events from it or enrich data using it.
+	// The mount namespace is released as soon as the container is removed, while the net
+	// namespace is kept until the container leaves the cache: see releaseMntNs().
 	// These are only used when cachedContainers are enabled through WithTracerCollection().
 	mntNsFd int
 	netNsFd int
@@ -79,20 +81,33 @@ type Container struct {
 	deletionTimestamp time.Time
 }
 
+// releaseMntNs closes the reference to the container's mount namespace.
+//
+// RemoveContainer() calls it at once instead of leaving it to the cache: a
+// mount namespace keeps its mounts, and with them the filesystems of the
+// container's volumes, alive. Held after the container exited, it turns the
+// kubelet's unmount of a volume into a no-op for the filesystem, and the CSI
+// driver detaches the block device under a filesystem that is still mounted:
+// data not yet written back is lost. The price is that the mount namespace
+// inode id can be reused while the container is cached.
+func (c *Container) releaseMntNs() {
+	fd := c.mntNsFd
+	c.mntNsFd = 0
+	if fd != 0 {
+		// Closing the last reference unmounts the namespace's mounts, which
+		// can block, e.g. on an NFS mount: don't block the caller.
+		go unix.Close(fd)
+	}
+}
+
 // close releases any resources (like  file descriptors) the container is using.
 func (c *Container) close() {
-	// we run this in a goroutine to avoid blocking the caller as it can happen
-	// if the container has an NFS mount
-	go func() {
-		if c.mntNsFd != 0 {
-			unix.Close(c.mntNsFd)
-			c.mntNsFd = 0
-		}
-		if c.netNsFd != 0 {
-			unix.Close(c.netNsFd)
-			c.netNsFd = 0
-		}
-	}()
+	c.releaseMntNs()
+	fd := c.netNsFd
+	c.netNsFd = 0
+	if fd != 0 {
+		go unix.Close(fd)
+	}
 }
 
 type RuntimeMetadata struct {
