@@ -3,7 +3,7 @@ module github.com/inspektor-gadget/inspektor-gadget
 go 1.27.0
 
 require (
-	github.com/NVIDIA/go-nvml v0.13.5-0
+	github.com/NVIDIA/go-nvml v0.13.5-1
 	github.com/PaesslerAG/jsonpath v0.1.1
 	github.com/blang/semver v3.5.1+incompatible
 	github.com/cilium/ebpf v0.22.0
