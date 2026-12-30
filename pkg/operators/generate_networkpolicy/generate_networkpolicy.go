@@ -82,6 +82,16 @@ var defaultLabelsToIgnore = map[string]struct{}{
 	"topology.kubernetes.io/zone":              {},
 	"failure-domain.beta.kubernetes.io/region": {},
 	"failure-domain.beta.kubernetes.io/zone":   {},
+	// StatefulSets and indexed Jobs label each pod with its own name or index.
+	// Including them would generate one policy per replica, all with the name
+	// of the owner, so only the last one applied would remain.
+	"statefulset.kubernetes.io/pod-name":       {},
+	"apps.kubernetes.io/pod-index":             {},
+	"batch.kubernetes.io/job-completion-index": {},
+	// The UID changes when a Job is recreated. The job-name labels are kept, as
+	// they can be the only ones that identify the pods of a Job.
+	"batch.kubernetes.io/controller-uid": {},
+	"controller-uid":                     {},
 }
 
 var LabelsToIgnore = defaultLabelsToIgnore
