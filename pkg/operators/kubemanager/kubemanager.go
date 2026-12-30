@@ -557,6 +557,10 @@ func (m *KubeManagerInstance) Close(gadgetCtx operators.GadgetContext) error {
 		m.containersPublisher.Unsubscribe()
 	}
 
+	if m.subscribed {
+		m.manager.containerCollection.Unsubscribe(m.id)
+	}
+
 	return nil
 }
 
