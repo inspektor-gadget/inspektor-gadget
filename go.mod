@@ -3,7 +3,7 @@ module github.com/inspektor-gadget/inspektor-gadget
 go 1.27.0
 
 require (
-	github.com/NVIDIA/go-nvml v0.13.5-0
+	github.com/NVIDIA/go-nvml v0.13.5-1
 	github.com/PaesslerAG/jsonpath v0.1.1
 	github.com/blang/semver v3.5.1+incompatible
 	github.com/cilium/ebpf v0.22.0
@@ -20,7 +20,7 @@ require (
 	github.com/docker/cli v29.10.2+incompatible
 	github.com/docker/go-units v0.5.0
 	github.com/dustin/go-humanize v1.1.0
-	github.com/expr-lang/expr v1.18.1
+	github.com/expr-lang/expr v1.18.2
 	github.com/florianl/go-tc v0.4.8
 	github.com/fsnotify/fsnotify v1.10.1
 	github.com/go-viper/mapstructure/v2 v2.5.0

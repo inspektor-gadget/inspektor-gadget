@@ -480,24 +480,6 @@ end:
 }
 
 /*
- * syscall_get_nr() is defined for each architecture in the Linux kernel.
- * As we cannot use trace_event_raw_sys_exit, we need to get the current syscall
- * number from the register.
- * So, this function should be expanded with the code of the architecture we
- * support.
- */
-static __always_inline int syscall_get_nr(struct pt_regs *regs)
-{
-#if defined(__TARGET_ARCH_arm64)
-	return regs->syscallno;
-#elif defined(__TARGET_ARCH_x86)
-	return regs->orig_ax;
-#else
-#error "Traceloop is not supported on your architecture."
-#endif
-}
-
-/*
  * sys_exit is defined as:
  * TP_PROTO(struct pt_regs *regs, long ret),
  * (https://elixir.bootlin.com/linux/v5.19/source/include/trace/events/syscalls.h#L46)
@@ -513,37 +495,20 @@ int ig_traceloop_x(struct bpf_raw_tracepoint_args *ctx)
 	struct syscall_def_t *syscall_def;
 	struct syscall_event_t *sc;
 	long ret = ctx->args[1];
-	struct pt_regs *args;
 	void *perf_buffer;
 	int i, r;
 	u64 nr;
 
+	remembered = bpf_map_lookup_elem(&probe_at_sys_exit, &pid);
+	if (!remembered)
+		return 0;
+
 	perf_buffer = bpf_map_lookup_elem(&map_of_perf_buffers, &mntns_id);
 	if (!perf_buffer)
-		return 0;
-
-	r = bpf_map_update_elem(&regs_map, &pid, &empty, BPF_NOEXIST);
-	if (r) {
-		bpf_error_printk(
-			"exit: there should not be any pt_regs for key %lu: %d",
-			pid, r);
-
-		return 0;
-	}
-
-	args = bpf_map_lookup_elem(&regs_map, &pid);
-	if (!args) {
-		bpf_error_printk("exit: there should be a pt_regs for key %lu",
-				 pid);
-
 		goto end;
-	}
 
-	bpf_probe_read_kernel(args, sizeof(*args), (void *)ctx->args[0]);
-	nr = syscall_get_nr(args);
-	/* TODO Why this can occur? */
-	if (nr == -1)
-		goto end;
+	/* Use the entry ID rather than an architecture-specific pt_regs field. */
+	nr = remembered->nr;
 
 	sc = fake_stack_alloc(&empty_syscall_event);
 	if (!sc)
@@ -559,10 +524,6 @@ int ig_traceloop_x(struct bpf_raw_tracepoint_args *ctx)
 	syscall_def = bpf_map_lookup_elem(&syscalls, &nr);
 	if (syscall_def == NULL)
 		syscall_def = &default_definition;
-
-	remembered = bpf_map_lookup_elem(&probe_at_sys_exit, &pid);
-	if (!remembered)
-		goto end;
 
 	/*
 	 * This ensures all events (enter, exit and cont) related to a given
@@ -585,7 +546,7 @@ int ig_traceloop_x(struct bpf_raw_tracepoint_args *ctx)
 		struct syscall_event_cont_t *sc_cont;
 
 		if (!arg_len || !(arg_len & PARAM_PROBE_AT_EXIT_MASK))
-			goto end_loop;
+			continue;
 
 		sc_cont = fake_stack_alloc(&empty_syscall_cont_event);
 		if (!sc_cont)
@@ -648,13 +609,10 @@ int ig_traceloop_x(struct bpf_raw_tracepoint_args *ctx)
 				"Problem outputting continued perf event: %d",
 				ret);
 		}
-
-end_loop:
-		bpf_map_delete_elem(&probe_at_sys_exit, &pid);
 	}
 
 end:
-	bpf_map_delete_elem(&regs_map, &pid);
+	bpf_map_delete_elem(&probe_at_sys_exit, &pid);
 
 	return 0;
 }

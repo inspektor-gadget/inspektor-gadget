@@ -122,9 +122,11 @@ static __always_inline int trace_done(struct request *req)
 	else
 		goto end;
 
+	/* trace_start() skips requests from filtered-out processes */
 	whop = bpf_map_lookup_elem(&whobyreq, &req);
-	if (whop)
-		__builtin_memcpy(&info.proc, whop, sizeof(info.proc));
+	if (!whop)
+		goto end;
+	__builtin_memcpy(&info.proc, whop, sizeof(info.proc));
 
 	valp = bpf_map_lookup_or_try_init(&counts, &info, &zero);
 
