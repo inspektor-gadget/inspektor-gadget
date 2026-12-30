@@ -464,6 +464,55 @@ func TestGeneral(t *testing.T) {
 					expected:   "O_RDONLY|O_APPEND",
 					annotation: map[string]string{"formatters.file_flags.target": "append_mode"},
 				},
+				// These flags have different values on amd64 and arm64
+				{
+					value:    uint32(0o40000),
+					arch:     "amd64",
+					ok:       true,
+					expected: "O_RDONLY|O_DIRECT",
+				},
+				{
+					value:    uint32(0o100000),
+					arch:     "amd64",
+					ok:       true,
+					expected: "O_RDONLY|O_LARGEFILE",
+				},
+				{
+					value:    uint32(0o200000),
+					arch:     "amd64",
+					ok:       true,
+					expected: "O_RDONLY|O_DIRECTORY",
+				},
+				{
+					value:    uint32(0o400000),
+					arch:     "amd64",
+					ok:       true,
+					expected: "O_RDONLY|O_NOFOLLOW",
+				},
+				{
+					value:    uint32(0o40000),
+					arch:     "arm64",
+					ok:       true,
+					expected: "O_RDONLY|O_DIRECTORY",
+				},
+				{
+					value:    uint32(0o100000),
+					arch:     "arm64",
+					ok:       true,
+					expected: "O_RDONLY|O_NOFOLLOW",
+				},
+				{
+					value:    uint32(0o200000),
+					arch:     "arm64",
+					ok:       true,
+					expected: "O_RDONLY|O_DIRECT",
+				},
+				{
+					value:    uint32(0o400000),
+					arch:     "arm64",
+					ok:       true,
+					expected: "O_RDONLY|O_LARGEFILE",
+				},
 			},
 		},
 	}
