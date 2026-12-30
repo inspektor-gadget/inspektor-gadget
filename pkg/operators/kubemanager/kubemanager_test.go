@@ -52,9 +52,8 @@ func newTestContainer(id string) *containercollection.Container {
 	}
 }
 
-// TestKubeManagerInstanceClose tests that Close() undoes what PreStart() did:
-// the gadget is detached from its containers and it is not notified about new
-// containers anymore.
+// TestKubeManagerInstanceClose tests that the gadget is not notified about
+// containers anymore after Close().
 func TestKubeManagerInstanceClose(t *testing.T) {
 	cc := &containercollection.ContainerCollection{}
 	require.NoError(t, cc.Initialize(containercollection.WithPubSub()))
@@ -83,9 +82,10 @@ func TestKubeManagerInstanceClose(t *testing.T) {
 	require.Empty(t, attacher.detached)
 
 	require.NoError(t, instance.Close(gadgetCtx))
-	assert.Equal(t, []string{"c1"}, attacher.detached)
 
 	// The subscription to the container collection must be gone.
 	cc.AddContainer(newTestContainer("c2"))
+	cc.RemoveContainer("c1")
 	assert.Equal(t, []string{"c1"}, attacher.attached)
+	assert.Empty(t, attacher.detached)
 }
