@@ -39,6 +39,9 @@ inputs:
     description: 'Kubemanager hook mode. If set, the fallback pod informer is disabled, so containers are only detected with this hook mode.'
     required: false
     default: ''
+  gke_network_probe:
+    description: 'Run only the gadget tests used to compare GKE network configurations.'
+    default: 'false'
 
 runs:
   using: "composite"
@@ -95,7 +98,17 @@ runs:
         GADGET_REPOSITORY: ${{ inputs.gadget_repository }}
         GADGET_TAG: ${{ inputs.gadget_tag }}
         GADGET_DAEMON_CONFIG: ${{ steps.deploy-ig.outputs.daemon-config }}
+        GKE_NETWORK_PROBE: ${{ inputs.gke_network_probe }}
       run: |
+        if [[ "$GKE_NETWORK_PROBE" == 'true' ]]; then
+          export IG_PATH="$PWD/kubectl-gadget" IG_RUNTIME=kubernetes CGO_ENABLED=0
+          go test -v -p=1 -count=3 -run '^Test(SchedCLS|TCPDump|TraceSNI_IPv6)$' \
+            ./gadgets/ci/sched_cls_drop/test/integration \
+            ./gadgets/tcpdump/test/integration \
+            ./gadgets/trace_sni/test/integration |& tee integration.log
+          exit
+        fi
+
         cleanup() {
             echo "IntegrationTestsJob: Workflow run is being cancelled: $1 was received"
             trap - $1
