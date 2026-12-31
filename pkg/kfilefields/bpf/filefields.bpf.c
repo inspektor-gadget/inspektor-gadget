@@ -55,6 +55,7 @@ SEC("kretprobe/fget_raw")
 int BPF_KRETPROBE(ig_fget_x, struct file *ret)
 {
 	u64 current_pid_tgid;
+	u64 private_data;
 	struct file_fields *ff;
 	struct file *real_file;
 	int zero = 0;
@@ -71,13 +72,26 @@ int BPF_KRETPROBE(ig_fget_x, struct file *ret)
 	if (!ff)
 		return 0;
 
-	ff->private_data = (u64)BPF_CORE_READ(ret, private_data);
+	private_data = (u64)BPF_CORE_READ(ret, private_data);
+	ff->private_data = private_data;
 	ff->f_op = (u64)BPF_CORE_READ(ret, f_op);
 
 	real_file = ret;
 	if (BPF_CORE_READ(ret, f_inode, i_sb, s_magic) ==
 	    OVERLAYFS_SUPER_MAGIC) {
-		real_file = (struct file *)ff->private_data;
+		// Since Linux 6.13, private_data points to struct ovl_file,
+		// whose realfile member points to the underlying file. On older
+		// kernels, private_data points directly to that file. If module
+		// BTF is unavailable, CO-RE may not detect the newer layout.
+		//
+		// Use the local private_data value: reading it back from the map
+		// causes clang to generate an unresolvable CO-RE relocation.
+		if (bpf_core_type_exists(struct ovl_file)) {
+			real_file = BPF_CORE_READ(
+				(struct ovl_file *)private_data, realfile);
+		} else {
+			real_file = (struct file *)private_data;
+		}
 	}
 	ff->real_inode = (u64)BPF_CORE_READ(real_file, f_inode);
 
