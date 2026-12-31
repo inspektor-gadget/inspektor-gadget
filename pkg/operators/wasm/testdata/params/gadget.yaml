@@ -9,3 +9,6 @@ params:
       title: param-title
       alias: param-alias
       isMandatory: true
+    unset-param:
+      key: unset-param
+      defaultValue: unset-param-default-value

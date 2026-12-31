@@ -34,6 +34,7 @@ import (
 	"oras.land/oras-go/v2"
 
 	"github.com/inspektor-gadget/inspektor-gadget/pkg/gadget-service/api"
+	apihelpers "github.com/inspektor-gadget/inspektor-gadget/pkg/gadget-service/api-helpers"
 	"github.com/inspektor-gadget/inspektor-gadget/pkg/gadgets"
 	"github.com/inspektor-gadget/inspektor-gadget/pkg/logger"
 	"github.com/inspektor-gadget/inspektor-gadget/pkg/oci"
@@ -102,11 +103,6 @@ func (w *wasmOperator) InstantiateImageOperator(
 		instance.config, _ = configVar.(*viper.Viper)
 	}
 
-	if err := instance.init(gadgetCtx, target, desc, w.cache); err != nil {
-		instance.Close(gadgetCtx)
-		return nil, fmt.Errorf("initializing wasm: %w", err)
-	}
-
 	if instance.config != nil {
 		extraParams := map[string]*api.Param{}
 		err := instance.config.UnmarshalKey("params.wasm", &extraParams)
@@ -117,6 +113,18 @@ func (w *wasmOperator) InstantiateImageOperator(
 		for _, v := range extraParams {
 			instance.extraParams = append(instance.extraParams, v)
 		}
+	}
+
+	// Clients that don't call GetGadgetInfo() first, like gadget manifests or
+	// the Go API, only send the params set by the user. This has to be done
+	// before init() as the guest can already read params in gadgetInit().
+	if err := apihelpers.NormalizeWithDefaults(instance.extraParams, paramValues); err != nil {
+		return nil, fmt.Errorf("normalizing params: %w", err)
+	}
+
+	if err := instance.init(gadgetCtx, target, desc, w.cache); err != nil {
+		instance.Close(gadgetCtx)
+		return nil, fmt.Errorf("initializing wasm: %w", err)
 	}
 
 	return instance, nil
