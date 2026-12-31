@@ -369,8 +369,6 @@ type otelMetricsOperatorInstance struct {
 	op            *otelMetricsOperator
 	collectors    map[datasource.DataSource]*metricsCollector
 	nameMappings  map[string]string
-	outputDS      datasource.DataSource
-	outputField   datasource.FieldAccessor
 	printInterval time.Duration
 	provider      metric.MeterProvider
 	done          chan struct{}
@@ -394,7 +392,8 @@ type metricsCollector struct {
 	registration        metric.Registration
 	mappedName          string
 	metricsPrefix       string
-	output              bool
+	outputDS            datasource.DataSource
+	outputField         datasource.FieldAccessor
 	exporter            *otelprometheus.Exporter
 	meterProvider       *sdkmetric.MeterProvider
 	useGlobalProvider   bool
@@ -867,6 +866,8 @@ func (m *otelMetricsOperatorInstance) init(gadgetCtx operators.GadgetContext) er
 			}
 		}
 
+		var outputDS datasource.DataSource
+		var outputField datasource.FieldAccessor
 		if metricsPrint {
 			gadgetCtx.Logger().Debugf("enabling print for %s", ds.Name())
 
@@ -895,9 +896,8 @@ func (m *otelMetricsOperatorInstance) init(gadgetCtx operators.GadgetContext) er
 				return fmt.Errorf("adding field %q: %w", PrintFieldName, err)
 			}
 
-			// TODO: Store these fields per datasource to support multiple datasources
-			m.outputDS = ods
-			m.outputField = f
+			outputDS = ods
+			outputField = f
 		}
 
 		// we only use the global instance (if available) if there's an explicit name mapping available;
@@ -918,7 +918,8 @@ func (m *otelMetricsOperatorInstance) init(gadgetCtx operators.GadgetContext) er
 		gadgetCtx.Logger().Debugf("collecting metrics for data source %q as %q", ds.Name(), mappedName)
 
 		m.collectors[ds] = &metricsCollector{
-			output:            metricsPrint,
+			outputDS:          outputDS,
+			outputField:       outputField,
 			mappedName:        mappedName,
 			metricsPrefix:     m.op.metricsPrefix,
 			snapshotMode:      snapshot,
@@ -1072,8 +1073,15 @@ func (m *otelMetricsOperatorInstance) PreStart(gadgetCtx operators.GadgetContext
 		}
 	}
 
-	// If we registered an output datasource, use it
-	if m.outputDS != nil && m.printInterval > 0 {
+	// If we registered at least one output datasource, start the printer
+	hasOutputDS := false
+	for _, collector := range m.collectors {
+		if collector.outputDS != nil {
+			hasOutputDS = true
+			break
+		}
+	}
+	if hasOutputDS && m.printInterval > 0 {
 		// Start printer
 		m.wg.Add(1)
 		go m.PrintMetrics(gadgetCtx)
@@ -1094,8 +1102,11 @@ func (m *otelMetricsOperatorInstance) PrintMetrics(gadgetCtx operators.GadgetCon
 			// collect metrics
 			md := make(map[*otelprometheus.Exporter]*metricdata.ResourceMetrics)
 
-			var out strings.Builder
 			for _, collector := range m.collectors {
+				if collector.outputDS == nil {
+					continue
+				}
+				var out strings.Builder
 				exporter := m.op.exporter
 				if collector.exporter != nil {
 					exporter = collector.exporter
@@ -1147,15 +1158,15 @@ func (m *otelMetricsOperatorInstance) PrintMetrics(gadgetCtx operators.GadgetCon
 					}
 					break
 				}
-			}
 
-			ps, err := m.outputDS.NewPacketSingle()
-			if err != nil {
-				gadgetCtx.Logger().Errorf("error creating packet: %v", err)
-				return
+				ps, err := collector.outputDS.NewPacketSingle()
+				if err != nil {
+					gadgetCtx.Logger().Errorf("error creating packet: %v", err)
+					return
+				}
+				collector.outputField.PutString(ps, out.String())
+				collector.outputDS.EmitAndRelease(ps)
 			}
-			m.outputField.PutString(ps, out.String())
-			m.outputDS.EmitAndRelease(ps)
 		}
 	}
 }
@@ -1171,6 +1182,7 @@ func (m *otelMetricsOperatorInstance) Stop(gadgetCtx operators.GadgetContext) er
 func (m *otelMetricsOperatorInstance) Close(gadgetCtx operators.GadgetContext) error {
 	gadgetCtx.Logger().Debug("shutting down metrics")
 	close(m.done)
+	m.wg.Wait()
 	ctx := context.Background()
 	var errs []error
 	for _, collector := range m.collectors {
@@ -1189,7 +1201,6 @@ func (m *otelMetricsOperatorInstance) Close(gadgetCtx operators.GadgetContext) e
 			collector.exporter = nil
 		}
 	}
-	m.wg.Wait()
 	return errors.Join(errs...)
 }
 

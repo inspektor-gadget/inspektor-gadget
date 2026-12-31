@@ -16,6 +16,9 @@ package otelmetrics
 
 import (
 	"context"
+	"fmt"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -661,6 +664,190 @@ func TestMetricsPrefixValidation(t *testing.T) {
 				assert.Equal(t, prefix, o.metricsPrefix)
 			} else {
 				assert.ErrorContains(t, err, ParamOtelMetricsPrefix)
+			}
+		})
+	}
+}
+
+func TestMetricsPrintMultipleDataSources(t *testing.T) {
+	tests := []struct {
+		name      string
+		useGlobal bool
+	}{
+		{name: "local exporters", useGlobal: false},
+		{name: "global exporter", useGlobal: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			o := &otelMetricsOperator{skipListen: true}
+			globalParams := apihelpers.ToParamDescs(o.GlobalParams()).ToParams()
+			if tt.useGlobal {
+				require.NoError(t, globalParams.Set(ParamOtelMetricsListen, "true"))
+			}
+			require.NoError(t, o.Init(globalParams))
+
+			var ds1, ds2, ds3 datasource.DataSource
+			var f1, f2, f3 datasource.FieldAccessor
+			var mu sync.Mutex
+			rendered := make(map[string]string)
+			var renderedDSNames []string
+
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			t.Cleanup(cancel)
+
+			prepare := func(gadgetCtx operators.GadgetContext) error {
+				var err error
+				ds1, err = gadgetCtx.RegisterDataSource(datasource.TypeSingle, "ds1")
+				if err != nil {
+					return err
+				}
+				ds1.AddAnnotation(AnnotationMetricsCollect, "false")
+				ds1.AddAnnotation(AnnotationMetricsPrint, "true")
+				f1, err = ds1.AddField("hist_ds1", api.Kind_Uint32, datasource.WithAnnotations(map[string]string{
+					AnnotationMetricsType: MetricTypeHistogram,
+				}))
+				if err != nil {
+					return err
+				}
+
+				ds2, err = gadgetCtx.RegisterDataSource(datasource.TypeSingle, "ds2")
+				if err != nil {
+					return err
+				}
+				ds2.AddAnnotation(AnnotationMetricsCollect, "false")
+				ds2.AddAnnotation(AnnotationMetricsPrint, "true")
+				f2, err = ds2.AddField("hist_ds2", api.Kind_Uint32, datasource.WithAnnotations(map[string]string{
+					AnnotationMetricsType: MetricTypeHistogram,
+				}))
+				if err != nil {
+					return err
+				}
+
+				ds3, err = gadgetCtx.RegisterDataSource(datasource.TypeSingle, "ds3")
+				if err != nil {
+					return err
+				}
+				ds3.AddAnnotation(AnnotationMetricsCollect, "true")
+				ds3.AddAnnotation(AnnotationMetricsPrint, "false")
+				f3, err = ds3.AddField("hist_ds3", api.Kind_Uint32, datasource.WithAnnotations(map[string]string{
+					AnnotationMetricsType: MetricTypeHistogram,
+				}))
+				return err
+			}
+
+			consumeInit := func(gadgetCtx operators.GadgetContext) error {
+				for _, ds := range gadgetCtx.GetDataSources() {
+					if !strings.HasSuffix(ds.Name(), "-"+PrintDataSourceSuffix) {
+						continue
+					}
+					dsName := ds.Name()
+					renderedDSNames = append(renderedDSNames, dsName)
+					textField := ds.GetField(PrintFieldName)
+					if textField == nil {
+						return fmt.Errorf("missing %q field on %q", PrintFieldName, dsName)
+					}
+					if err := ds.Subscribe(func(_ datasource.DataSource, data datasource.Data) error {
+						text, err := textField.String(data)
+						if err != nil {
+							return err
+						}
+						mu.Lock()
+						rendered[dsName] = text
+						mu.Unlock()
+						return nil
+					}, Priority+2); err != nil {
+						return err
+					}
+				}
+				return nil
+			}
+
+			produce := func(operators.GadgetContext) error {
+				emit := func(ds datasource.DataSource, f datasource.FieldAccessor, vals ...uint32) error {
+					for _, v := range vals {
+						pkt, err := ds.NewPacketSingle()
+						if err != nil {
+							return err
+						}
+						if err := f.PutUint32(pkt, v); err != nil {
+							return err
+						}
+						if err := ds.EmitAndRelease(pkt); err != nil {
+							return err
+						}
+					}
+					return nil
+				}
+				// Emit non-printed ds3 first so it is recorded before ds1/ds2 render.
+				if err := emit(ds3, f3, 70); err != nil {
+					return err
+				}
+				if err := emit(ds1, f1, 10, 20, 30); err != nil {
+					return err
+				}
+				return emit(ds2, f2, 40, 50, 60)
+			}
+
+			producer := simple.New("producer",
+				simple.WithPriority(Priority-1),
+				simple.OnInit(prepare),
+				simple.OnStart(produce),
+			)
+			consumer := simple.New("consumer",
+				simple.WithPriority(Priority+1),
+				simple.OnInit(consumeInit),
+			)
+
+			gadgetCtx := gadgetcontext.New(ctx, "", gadgetcontext.WithDataOperators(o, producer, consumer))
+			runParams := api.ParamValues{
+				"operator.otel-metrics.otel-metrics-print-interval": MinPrintInterval.String(),
+			}
+			if tt.useGlobal {
+				runParams["operator.otel-metrics.otel-metrics-name"] = "ds1:m1,ds2:m2,ds3:m3"
+			}
+
+			errCh := make(chan error, 1)
+			go func() {
+				errCh <- gadgetCtx.Run(runParams)
+			}()
+
+			last := func(name string) string {
+				mu.Lock()
+				defer mu.Unlock()
+				return rendered[name]
+			}
+
+			assert.Eventually(t, func() bool {
+				return strings.Contains(last("ds1-rendered"), "hist_ds1") &&
+					strings.Contains(last("ds2-rendered"), "hist_ds2")
+			}, time.Second, 10*time.Millisecond)
+
+			cancel()
+			require.NoError(t, <-errCh)
+
+			assert.ElementsMatch(t, []string{"ds1-rendered", "ds2-rendered"}, renderedDSNames)
+
+			out1 := last("ds1-rendered")
+			assert.Contains(t, out1, "hist_ds1")
+			assert.NotContains(t, out1, "hist_ds2")
+			assert.NotContains(t, out1, "hist_ds3")
+
+			out2 := last("ds2-rendered")
+			assert.Contains(t, out2, "hist_ds2")
+			assert.NotContains(t, out2, "hist_ds1")
+			assert.NotContains(t, out2, "hist_ds3")
+
+			if tt.useGlobal {
+				md := &metricdata.ResourceMetrics{}
+				require.NoError(t, o.exporter.Collect(context.Background(), md))
+				var names []string
+				for _, sm := range md.ScopeMetrics {
+					for _, m := range sm.Metrics {
+						names = append(names, m.Name)
+					}
+				}
+				assert.Contains(t, names, "hist_ds3")
 			}
 		})
 	}
