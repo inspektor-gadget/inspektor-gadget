@@ -79,17 +79,13 @@ int BPF_KRETPROBE(ig_fget_x, struct file *ret)
 	real_file = ret;
 	if (BPF_CORE_READ(ret, f_inode, i_sb, s_magic) ==
 	    OVERLAYFS_SUPER_MAGIC) {
-		// Since Linux 6.13, file->private_data for an overlayfs file no
-		// longer points directly to the underlying struct file. It points
-		// to a small wrapper, struct ovl_file { struct file *realfile;
-		// struct file *upperfile; }, and the underlying file is its first
-		// member. Before that, private_data itself was the underlying
-		// struct file*. Use CO-RE to stay correct across both layouts.
+		// Since Linux 6.13, private_data points to struct ovl_file,
+		// whose realfile member points to the underlying file. On older
+		// kernels, private_data points directly to that file. If module
+		// BTF is unavailable, CO-RE may not detect the newer layout.
 		//
-		// The cast reads from the local "private_data" variable rather
-		// than ff->private_data (a map value): reading it back out of the
-		// map here confuses clang's CO-RE relocation generation for this
-		// nested BPF_CORE_READ and produces an unresolvable relocation.
+		// Use the local private_data value: reading it back from the map
+		// causes clang to generate an unresolvable CO-RE relocation.
 		if (bpf_core_type_exists(struct ovl_file)) {
 			real_file = BPF_CORE_READ(
 				(struct ovl_file *)private_data, realfile);
