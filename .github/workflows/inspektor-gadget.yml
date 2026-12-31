@@ -1539,6 +1539,23 @@ jobs:
     - name: Unit tests
       run: |
         sudo make test
+    - name: Container collection memory summary
+      # Specific to TestInitialContainersMemory. If more memory tests are
+      # added, consider a shared helper (e.g. pkg/testing/memtest) that
+      # measures a function, writes the summary table and heap profiles
+      # before/after it, a TestMemory* naming convention so this step can
+      # find them with "go test -list" (-memprofile accepts one package at a
+      # time), and -skip '^TestMemory' in "make test" to avoid running them
+      # twice.
+      run: |
+        go test -exec "sudo --preserve-env=GITHUB_STEP_SUMMARY" -v -count=1 \
+          -run '^TestInitialContainersMemory$' -memprofile mem.out ./pkg/container-collection/
+        {
+          echo '#### Allocations in ContainerCollection.Initialize (pprof alloc_space)'
+          echo '```'
+          go tool pprof -top -sample_index=alloc_space -focus='ContainerCollection\).Initialize' -nodecount=20 mem.out
+          echo '```'
+        } | tee -a "$GITHUB_STEP_SUMMARY"
 
   benchmarks:
     name: Benchmarks

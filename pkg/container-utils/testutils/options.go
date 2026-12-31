@@ -46,6 +46,7 @@ type containerOptions struct {
 	limits               map[string]string
 	expectedExitCode     *int
 	sysctls              map[string]string
+	env                  []string
 
 	// forceDelete is mostly used for debugging purposes, when a container
 	// fails to be deleted and we want to force it.
@@ -185,5 +186,12 @@ func WithLimits(limits map[string]string) Option {
 func WithSysctls(sysctls map[string]string) Option {
 	return func(opts *containerOptions) {
 		opts.sysctls = sysctls
+	}
+}
+
+// WithEnv adds environment variables ("KEY=value") to the container
+func WithEnv(env []string) Option {
+	return func(opts *containerOptions) {
+		opts.env = env
 	}
 }

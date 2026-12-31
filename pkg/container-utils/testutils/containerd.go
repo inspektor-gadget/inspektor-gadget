@@ -103,6 +103,9 @@ func (c *ContainerdContainer) Run(t *testing.T) {
 	if c.options.privileged {
 		specOpts = append(specOpts, oci.WithPrivileged)
 	}
+	if len(c.options.env) != 0 {
+		specOpts = append(specOpts, oci.WithEnv(c.options.env))
+	}
 	require.Empty(t, c.options.seccompProfile, "testutils/containerd: seccomp profiles are not supported yet")
 	require.Nil(t, c.options.portBindings, "testutils/containerd: Port bindings are not supported yet")
 	require.Empty(t, c.options.mounts, "testutils/containerd: Mounts are not supported yet")
