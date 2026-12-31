@@ -58,7 +58,7 @@ struct gpu_meta {
 	                        * NVML wall-clock (CLOCK_REALTIME) timestamp to
 	                        * CLOCK_BOOTTIME via: boottime = realtime - offset.
 	                        */
-};
+} __attribute__((preserve_access_index));
 
 /* gpu_device_metrics -- per-device metrics.
  *
@@ -102,7 +102,7 @@ struct gpu_device_metrics {
 
 	__u32 fan_speed_pct; /* 0 if no controllable fan */
 	__u32 compute_mode; /* NVML_COMPUTEMODE_* enum value */
-};
+} __attribute__((preserve_access_index));
 
 /* gpu_pid_metrics -- detailed per-(PID, device) metrics.
  *
@@ -122,7 +122,7 @@ struct gpu_pid_metrics {
 	__u8 gpu_device;
 	__u8 mig_instance; /* 0 in v1; MIG support deferred */
 	__u16 _pad;
-};
+} __attribute__((preserve_access_index));
 
 /* gpu_pid_metrics_aggregated -- convenience per-PID view.
  *
@@ -146,7 +146,7 @@ struct gpu_pid_metrics_aggregated {
 	__u8 gpu_device_primary;
 	__u8 device_count;
 	__u16 _pad;
-};
+} __attribute__((preserve_access_index));
 
 /* Sentinel for gpu_pid_metrics_aggregated.gpu_device_primary, written by
  * the bridge when a single PID holds GPU memory on more than one device

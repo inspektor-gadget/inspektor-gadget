@@ -28,6 +28,7 @@
 
 #include <vmlinux.h>
 #include <bpf/bpf_helpers.h>
+#include <bpf/bpf_core_read.h>
 
 #include <gadget/macros.h>
 #include <gadget/types.h>
@@ -63,19 +64,28 @@ int dump_gpu_devices(struct bpf_iter__bpf_map_elem *ctx)
 	/* Skip unpopulated ARRAY slots (the bridge writes timestamp_ns
 	 * on every update; a zero value means the slot was never
 	 * touched). */
-	if (val->timestamp_ns == 0)
+	if (!bpf_core_field_exists(val->timestamp_ns))
+		return 0;
+	__u64 timestamp_ns = BPF_CORE_READ(val, timestamp_ns);
+	if (timestamp_ns == 0)
 		return 0;
 
-	struct gpu_event ev = {
-		.device = *key,
-		.sm_util_pct = val->sm_util_pct,
-		.mem_util_pct = val->mem_util_pct,
-		.temp_c = val->temp_c,
-		.power_mw = val->power_mw,
-		.mem_used = val->mem_used,
-		.mem_total = val->mem_total,
-		.timestamp_ns = val->timestamp_ns,
-	};
+	struct gpu_event ev;
+	__builtin_memset(&ev, 0, sizeof(ev));
+	ev.device = *key;
+	if (bpf_core_field_exists(val->sm_util_pct))
+		ev.sm_util_pct = BPF_CORE_READ(val, sm_util_pct);
+	if (bpf_core_field_exists(val->mem_util_pct))
+		ev.mem_util_pct = BPF_CORE_READ(val, mem_util_pct);
+	if (bpf_core_field_exists(val->temp_c))
+		ev.temp_c = BPF_CORE_READ(val, temp_c);
+	if (bpf_core_field_exists(val->power_mw))
+		ev.power_mw = BPF_CORE_READ(val, power_mw);
+	if (bpf_core_field_exists(val->mem_used))
+		ev.mem_used = BPF_CORE_READ(val, mem_used);
+	if (bpf_core_field_exists(val->mem_total))
+		ev.mem_total = BPF_CORE_READ(val, mem_total);
+	ev.timestamp_ns = timestamp_ns;
 
 	bpf_seq_write(seq, &ev, sizeof(ev));
 	return 0;

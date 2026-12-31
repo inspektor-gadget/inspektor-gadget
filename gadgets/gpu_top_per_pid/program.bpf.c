@@ -81,7 +81,10 @@ int dump_gpu_per_pid(struct bpf_iter__task *ctx)
 		bpf_map_lookup_elem(&gpu_per_pid, &tgid);
 	if (!val)
 		return 0;
-	if (val->used_gpu_memory_total == 0)
+	if (!bpf_core_field_exists(val->used_gpu_memory_total))
+		return 0;
+	__u64 used_gpu_memory_total = BPF_CORE_READ(val, used_gpu_memory_total);
+	if (used_gpu_memory_total == 0)
 		return 0;
 
 	struct gpu_top_per_pid_event ev;
@@ -104,12 +107,17 @@ int dump_gpu_per_pid(struct bpf_iter__task *ctx)
 					  BPF_CORE_READ(parent, comm));
 	}
 
-	ev.mem_used_raw = val->used_gpu_memory_total;
-	ev.sm_util_pct_max = val->sm_util_pct_max;
-	ev.mem_util_pct_max = val->mem_util_pct_max;
-	ev.gpu_device_primary = val->gpu_device_primary;
-	ev.device_count = val->device_count;
-	ev.timestamp_ns = val->timestamp_ns;
+	ev.mem_used_raw = used_gpu_memory_total;
+	if (bpf_core_field_exists(val->sm_util_pct_max))
+		ev.sm_util_pct_max = BPF_CORE_READ(val, sm_util_pct_max);
+	if (bpf_core_field_exists(val->mem_util_pct_max))
+		ev.mem_util_pct_max = BPF_CORE_READ(val, mem_util_pct_max);
+	if (bpf_core_field_exists(val->gpu_device_primary))
+		ev.gpu_device_primary = BPF_CORE_READ(val, gpu_device_primary);
+	if (bpf_core_field_exists(val->device_count))
+		ev.device_count = BPF_CORE_READ(val, device_count);
+	if (bpf_core_field_exists(val->timestamp_ns))
+		ev.timestamp_ns = BPF_CORE_READ(val, timestamp_ns);
 
 	bpf_seq_write(seq, &ev, sizeof(ev));
 	return 0;
