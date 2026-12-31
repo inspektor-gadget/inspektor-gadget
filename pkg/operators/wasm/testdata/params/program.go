@@ -18,6 +18,24 @@ import (
 	api "github.com/inspektor-gadget/inspektor-gadget/wasmapi/go"
 )
 
+//go:wasmexport gadgetInit
+func gadgetInit() int32 {
+	// The host doesn't set this param, so it must have its default value
+	val, err := api.GetParamValue("unset-param", 32)
+	if err != nil {
+		api.Errorf("failed to get param: %v", err)
+		return 1
+	}
+
+	const expected = "unset-param-default-value"
+	if val != expected {
+		api.Errorf("param value should be %q, got: %q", expected, val)
+		return 1
+	}
+
+	return 0
+}
+
 //go:wasmexport gadgetStart
 func gadgetStart() int32 {
 	val, err := api.GetParamValue("param-key", 32)
