@@ -181,6 +181,13 @@ GADGET_TRACER(gpu_starvation, events, event);
  * deliberately in place of per-process utilization: the per-process NVML API
  * only samples at ~1s and intermittently drops a busy process entirely, so it
  * cannot resolve sub-second GPU-idle stalls. */
+static __always_inline bool gpu_devlatch_fields_exist(void)
+{
+	return bpf_core_field_exists(struct gpu_meta, clock_offset_ns) &&
+	       bpf_core_field_exists(struct gpu_device_metrics, sm_util_pct) &&
+	       bpf_core_field_exists(struct gpu_device_metrics, timestamp_ns);
+}
+
 SEC("tracepoint/sched/sched_switch")
 int ig_sched_switch_devlatch(void *ctx)
 {
@@ -188,6 +195,10 @@ int ig_sched_switch_devlatch(void *ctx)
 	struct gpu_meta *meta = bpf_map_lookup_elem(&gpu_meta, &zero);
 	if (!meta)
 		return 0;
+
+	if (!gpu_devlatch_fields_exist())
+		return 0;
+	__s64 clock_offset_ns = BPF_CORE_READ(meta, clock_offset_ns);
 
 		/* Constant trip count (verifier knows d < GPU_MAX_DEVICES) with unroll
 	 * disabled keeps this a real, convergent loop. gpu_device is a 16-entry
@@ -203,13 +214,15 @@ int ig_sched_switch_devlatch(void *ctx)
 		__u32 key = d;
 		struct gpu_device_metrics *dm =
 			bpf_map_lookup_elem(&gpu_device, &key);
-		if (!dm || dm->sm_util_pct == 0)
+		if (!dm)
+			continue;
+		if (BPF_CORE_READ(dm, sm_util_pct) == 0)
 			continue;
 		/* Device timestamp is CLOCK_REALTIME (bridge time.Now); convert
 		 * to CLOCK_BOOTTIME: boottime = realtime - offset. Latch
 		 * monotonically so a stale/racing read never rewinds it. */
-		__u64 active_boot =
-			dm->timestamp_ns - (__u64)meta->clock_offset_ns;
+		__u64 ts = BPF_CORE_READ(dm, timestamp_ns);
+		__u64 active_boot = ts - (__u64)clock_offset_ns;
 		__u64 *la = bpf_map_lookup_elem(&device_last_active, &key);
 		if (la && active_boot > *la)
 			*la = active_boot;
@@ -236,6 +249,9 @@ gpu_holder(__u32 tgid, __u64 now, struct gpu_pid_metrics_aggregated **gm_out,
 	if (!gpu_meta_fresh(now, stale_threshold_ms))
 		return false;
 
+	if (!gpu_devlatch_fields_exist())
+		return false;
+
 	/* Per-PID GPU-idle is derived from the DEVICE this PID's memory lives
 	 * on. device_last_active holds the newest CLOCK_BOOTTIME at which that
 	 * device was observed active (maintained by ig_sched_switch_devlatch);
@@ -244,7 +260,9 @@ gpu_holder(__u32 tgid, __u64 now, struct gpu_pid_metrics_aggregated **gm_out,
 	 * kernel"). No device loop here: the multi-device case reads the
 	 * precomputed aggregate latch, so this (large) program stays loop-free. */
 	__u64 last_active_boot = 0;
-	__u8 dev = gm->gpu_device_primary;
+	if (!bpf_core_field_exists(gm->gpu_device_primary))
+		return false;
+	__u8 dev = BPF_CORE_READ(gm, gpu_device_primary);
 	__u32 key = (dev == GPU_DEVICE_PRIMARY_MULTI) ? 0 : dev;
 	__u64 *la = (dev == GPU_DEVICE_PRIMARY_MULTI) ?
 			    bpf_map_lookup_elem(&device_last_active_any, &key) :

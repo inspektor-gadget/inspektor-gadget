@@ -34,7 +34,9 @@ static __always_inline bool gpu_device_underutilized(__u8 dev_idx,
 	struct gpu_device_metrics *d = bpf_map_lookup_elem(&gpu_device, &key);
 	if (!d)
 		return false;
-	return d->sm_util_pct < max_pct;
+	if (!bpf_core_field_exists(d->sm_util_pct))
+		return false;
+	return BPF_CORE_READ(d, sm_util_pct) < max_pct;
 }
 
 #define MAX_ENTRIES 10240
@@ -197,8 +199,11 @@ static __always_inline bool gpu_idle_gate_discards(__u32 tgid)
 	 * single primary to consult, so require ownership only and skip the
 	 * per-device utilization gate.
 	 */
-	if (gm->gpu_device_primary != GPU_DEVICE_PRIMARY_MULTI &&
-	    !gpu_device_underutilized(gm->gpu_device_primary, gpu_util_max_pct))
+	if (!bpf_core_field_exists(gm->gpu_device_primary))
+		return true;
+	__u8 dev = BPF_CORE_READ(gm, gpu_device_primary);
+	if (dev != GPU_DEVICE_PRIMARY_MULTI &&
+	    !gpu_device_underutilized(dev, gpu_util_max_pct))
 		return true;
 
 	return false;

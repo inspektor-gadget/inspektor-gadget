@@ -820,6 +820,10 @@ func (i *ebpfInstance) Start(gadgetCtx operators.GadgetContext) error {
 		mapSpec.ValueSize = btfStruct.Size
 	}
 
+	if err := i.configureGPUBridgeRelocations(&opts); err != nil {
+		return err
+	}
+
 	for _, v := range i.vars {
 		res, ok := gadgetCtx.GetVar(v.name)
 		if !ok {

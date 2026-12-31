@@ -31,6 +31,7 @@
 
 #include <vmlinux.h>
 #include <bpf/bpf_helpers.h>
+#include <bpf/bpf_core_read.h>
 
 #include <gadget/macros.h>
 #include <gadget/types.h>
@@ -103,7 +104,10 @@ int dump_gpu_devices(struct bpf_iter__bpf_map_elem *ctx)
 	/* The bridge publishes the map as ARRAY[16]; slots for devices
 	 * the bridge did not write are zero-initialised. timestamp_ns is
 	 * the freshness signal: skip slots the bridge has never touched. */
-	if (val->timestamp_ns == 0)
+	if (!bpf_core_field_exists(val->timestamp_ns))
+		return 0;
+	__u64 timestamp_ns = BPF_CORE_READ(val, timestamp_ns);
+	if (timestamp_ns == 0)
 		return 0;
 
 	/* Aggregate initializers in C do not touch padding bytes between
@@ -114,27 +118,33 @@ int dump_gpu_devices(struct bpf_iter__bpf_map_elem *ctx)
 	struct gpu_top_event ev;
 	__builtin_memset(&ev, 0, sizeof(ev));
 	ev.device = *key;
-	ev.sm_util_pct = val->sm_util_pct;
-	ev.mem_util_pct = val->mem_util_pct;
-	ev.mem_used_raw = val->mem_used;
-	ev.mem_total_raw = val->mem_total;
-	ev.mem_reserved_raw = val->mem_reserved;
-	ev.temp_c = val->temp_c;
-	ev.power_mw = val->power_mw;
-	ev.sm_clock_mhz = val->sm_clock_mhz;
-	ev.mem_clock_mhz = val->mem_clock_mhz;
-	ev.enc_util_pct = val->enc_util_pct;
-	ev.dec_util_pct = val->dec_util_pct;
-	ev.throttle_reasons = val->throttle_reasons;
-	ev.pcie_tx_kbps = val->pcie_tx_kbps;
-	ev.pcie_rx_kbps = val->pcie_rx_kbps;
-	ev.nvlink_tx_kbps = val->nvlink_tx_kbps;
-	ev.nvlink_rx_kbps = val->nvlink_rx_kbps;
-	ev.ecc_corrected_total = val->ecc_corrected_total;
-	ev.ecc_uncorrected_total = val->ecc_uncorrected_total;
-	ev.fan_speed_pct = val->fan_speed_pct;
-	ev.compute_mode = val->compute_mode;
-	ev.timestamp_ns = val->timestamp_ns;
+#define READ_DEVICE_FIELD(dst, field)                      \
+	do {                                               \
+		if (bpf_core_field_exists(val->field))     \
+			(dst) = BPF_CORE_READ(val, field); \
+	} while (0)
+	READ_DEVICE_FIELD(ev.sm_util_pct, sm_util_pct);
+	READ_DEVICE_FIELD(ev.mem_util_pct, mem_util_pct);
+	READ_DEVICE_FIELD(ev.mem_used_raw, mem_used);
+	READ_DEVICE_FIELD(ev.mem_total_raw, mem_total);
+	READ_DEVICE_FIELD(ev.mem_reserved_raw, mem_reserved);
+	READ_DEVICE_FIELD(ev.temp_c, temp_c);
+	READ_DEVICE_FIELD(ev.power_mw, power_mw);
+	READ_DEVICE_FIELD(ev.sm_clock_mhz, sm_clock_mhz);
+	READ_DEVICE_FIELD(ev.mem_clock_mhz, mem_clock_mhz);
+	READ_DEVICE_FIELD(ev.enc_util_pct, enc_util_pct);
+	READ_DEVICE_FIELD(ev.dec_util_pct, dec_util_pct);
+	READ_DEVICE_FIELD(ev.throttle_reasons, throttle_reasons);
+	READ_DEVICE_FIELD(ev.pcie_tx_kbps, pcie_tx_kbps);
+	READ_DEVICE_FIELD(ev.pcie_rx_kbps, pcie_rx_kbps);
+	READ_DEVICE_FIELD(ev.nvlink_tx_kbps, nvlink_tx_kbps);
+	READ_DEVICE_FIELD(ev.nvlink_rx_kbps, nvlink_rx_kbps);
+	READ_DEVICE_FIELD(ev.ecc_corrected_total, ecc_corrected_total);
+	READ_DEVICE_FIELD(ev.ecc_uncorrected_total, ecc_uncorrected_total);
+	READ_DEVICE_FIELD(ev.fan_speed_pct, fan_speed_pct);
+	READ_DEVICE_FIELD(ev.compute_mode, compute_mode);
+#undef READ_DEVICE_FIELD
+	ev.timestamp_ns = timestamp_ns;
 
 	bpf_seq_write(seq, &ev, sizeof(ev));
 	return 0;

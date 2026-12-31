@@ -102,8 +102,10 @@ static __always_inline struct gpu_meta *gpu_meta_fresh(__u64 now_boot_ns,
 	struct gpu_meta *meta = bpf_map_lookup_elem(&gpu_meta, &zero);
 	if (!meta)
 		return NULL;
-	if ((now_boot_ns - meta->last_update_boottime_ns) >
-	    stale_threshold_ms * 1000000ULL)
+	if (!bpf_core_field_exists(meta->last_update_boottime_ns))
+		return NULL;
+	__u64 last_update = BPF_CORE_READ(meta, last_update_boottime_ns);
+	if ((now_boot_ns - last_update) > stale_threshold_ms * 1000000ULL)
 		return NULL;
 	return meta;
 }
@@ -117,7 +119,11 @@ gpu_pid_holder(__u32 tgid, __u64 min_gpu_mem_bytes)
 {
 	struct gpu_pid_metrics_aggregated *gm =
 		bpf_map_lookup_elem(&gpu_per_pid, &tgid);
-	if (!gm || gm->used_gpu_memory_total < min_gpu_mem_bytes)
+	if (!gm)
+		return NULL;
+	if (!bpf_core_field_exists(gm->used_gpu_memory_total))
+		return NULL;
+	if (BPF_CORE_READ(gm, used_gpu_memory_total) < min_gpu_mem_bytes)
 		return NULL;
 	return gm;
 }
