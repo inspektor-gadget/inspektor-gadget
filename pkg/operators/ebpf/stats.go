@@ -42,6 +42,20 @@ const (
 	StatsDSName                   = "bpfstats"
 )
 
+// parseStatisticsInterval parses the statistics-interval parameter. The
+// interval feeds time.NewTicker in Start, which panics on a non-positive
+// duration, so reject those values here instead.
+func parseStatisticsInterval(value string) (time.Duration, error) {
+	interval, err := time.ParseDuration(value)
+	if err != nil {
+		return 0, fmt.Errorf("parsing duration: %w", err)
+	}
+	if interval <= 0 {
+		return 0, fmt.Errorf("statistics interval must be positive, got %s", interval)
+	}
+	return interval, nil
+}
+
 func (o *ebpfOperator) GlobalParams() api.Params {
 	return nil
 }
@@ -80,15 +94,15 @@ func (o *ebpfOperator) InstantiateDataOperator(
 		processMap:       processMap,
 	}
 
-	instance.ds, err = gadgetCtx.RegisterDataSource(datasource.TypeArray, StatsDSName)
+	intervalAnn := paramValues[ParamGadgetStatisticsInterval]
+	instance.interval, err = parseStatisticsInterval(intervalAnn)
 	if err != nil {
 		return nil, err
 	}
 
-	intervalAnn := paramValues[ParamGadgetStatisticsInterval]
-	instance.interval, err = time.ParseDuration(intervalAnn)
+	instance.ds, err = gadgetCtx.RegisterDataSource(datasource.TypeArray, StatsDSName)
 	if err != nil {
-		return nil, fmt.Errorf("parsing duration: %w", err)
+		return nil, err
 	}
 
 	instance.ds.AddAnnotation(api.FetchIntervalAnnotation, intervalAnn)
