@@ -109,7 +109,7 @@ datasources:
           description: Response code indicating the status of the DNS response. Empty for queries.
           value.one-of: "Success, FormatError, ServerFailure, NameError, NotImplemented, Refused"
           columns.minwidth: "8"
-          columns.width: "8"
+          columns.width: "14"
       rcode_raw:
         annotations:
           description: Raw numeric rcode value (0=Success, 1=FormatError, 2=ServerFailure, 3=NameError, 4=NotImplemented, 5=Refused)
