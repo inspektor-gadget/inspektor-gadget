@@ -24,6 +24,7 @@ package combiner
 import (
 	"fmt"
 	"strconv"
+	"sync"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -174,6 +175,7 @@ type combinerOperatorInstance struct {
 	configs map[datasource.DataSource]*combinerConfig
 
 	done chan struct{}
+	wg   sync.WaitGroup
 }
 
 func (o *combinerOperatorInstance) Name() string {
@@ -238,18 +240,36 @@ func (o *combinerOperatorInstance) forwardData(
 		return nil
 	}
 
+	appendPacket := func(inPacket datasource.PacketArray) {
+		targetCount++
+
+		// TODO: Support Append multiple packets at once?
+		for i := 0; i < inPacket.Len(); i++ {
+			combinedPacket.Append(inPacket.Get(i))
+		}
+	}
+
 	for {
 		select {
 		case <-o.done:
 			gadgetCtx.Logger().Debugf("combiner: done with %q", combinedDs.Name())
+
+			for len(config.packetBuf) > 0 {
+				appendPacket(<-config.packetBuf)
+			}
+			if combinedPacket.Len() == 0 {
+				return
+			}
+			if config.interval == 0 && targetCount < o.targets {
+				gadgetCtx.Logger().Warnf("Data is incomplete: stopped before receiving data from all targets (%d/%d)",
+					targetCount, o.targets)
+			}
+			if err := emitAndAllocate(); err != nil {
+				gadgetCtx.Logger().Errorf("Failed emitting and allocating combined data: %s", err)
+			}
 			return
 		case inPacket := <-config.packetBuf:
-			targetCount++
-
-			// TODO: Support Append multiple packets at once?
-			for i := 0; i < inPacket.Len(); i++ {
-				combinedPacket.Append(inPacket.Get(i))
-			}
+			appendPacket(inPacket)
 
 			// For data sources that don't have an interval, we wait for data
 			// from all targets before emitting the combined data.
@@ -284,7 +304,9 @@ func (o *combinerOperatorInstance) PreStart(gadgetCtx operators.GadgetContext) e
 	o.done = make(chan struct{})
 
 	for ds, config := range o.configs {
-		go o.forwardData(gadgetCtx, config, config.combinedDs)
+		o.wg.Go(func() {
+			o.forwardData(gadgetCtx, config, config.combinedDs)
+		})
 
 		gadgetCtx.Logger().Debugf("combiner: subscribing to %q", ds.Name())
 
@@ -315,6 +337,7 @@ func (o *combinerOperatorInstance) Start(gadgetCtx operators.GadgetContext) erro
 func (o *combinerOperatorInstance) Stop(gadgetCtx operators.GadgetContext) error {
 	if o.done != nil {
 		close(o.done)
+		o.wg.Wait()
 		o.done = nil
 	}
 	// TODO: Don't close the buffers here. We need to find a way to synchronize
