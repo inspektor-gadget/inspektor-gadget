@@ -237,8 +237,11 @@ __gadget_fill_user_stack(void *ctx, struct gadget_user_stack *ustack)
 		return;
 	}
 
-	ustack->stack_id = bpf_get_stackid(
+	// bpf_get_stackid() returns a negative errno on failure. Keep the signed
+	// value: ustack->stack_id is a __u32, so a check on it can't tell.
+	long stack_id = bpf_get_stackid(
 		ctx, &ig_ustack, BPF_F_FAST_STACK_CMP | BPF_F_USER_STACK);
+	ustack->stack_id = stack_id;
 
 	ustack->boot_timestamp = bpf_ktime_get_boot_ns();
 
@@ -280,7 +283,7 @@ __gadget_fill_user_stack(void *ctx, struct gadget_user_stack *ustack)
 	// otel_correlation_id is filled by the program-type specific wrapper.
 	ustack->otel_correlation_id = 0;
 
-	if (collect_build_id && ustack->stack_id >= 0) {
+	if (collect_build_id && stack_id >= 0) {
 		int already_exists =
 			bpf_map_update_elem(&ig_build_id, &ustack->stack_id,
 					    &ig_empty_build_id, BPF_NOEXIST);
