@@ -21,6 +21,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cilium/ebpf"
+	"github.com/cilium/ebpf/asm"
 	"github.com/stretchr/testify/require"
 
 	gadgettesting "github.com/inspektor-gadget/inspektor-gadget/gadgets/testing"
@@ -47,12 +49,13 @@ type ExpectedBpfstatsEvent struct {
 type testDef struct {
 	runnerConfig   *utils.RunnerConfig
 	gadgetsOnly    bool
-	generateEvent  func(t *testing.T)
+	generateEvent  func(t *testing.T) error
 	expectedEvents []ExpectedBpfstatsEvent
 }
 
 const (
-	testGadgetImage = "trace_open"
+	testGadgetImage  = "trace_open"
+	externalProgName = "test_ext_prog"
 )
 
 func TestBpfstatsGadget(t *testing.T) {
@@ -73,20 +76,27 @@ func TestBpfstatsGadget(t *testing.T) {
 			expectedEvents: []ExpectedBpfstatsEvent{
 				{
 					GadgetImage: gadgetrunner.GetGadgetImageName(testGadgetImage),
+					MapCount:    utils.NormalizedInt,
 					ProgID:      0,
 				},
 			},
 		},
 		"by_programs": {
-			runnerConfig:  runnerConfig,
-			generateEvent: generateEvent,
-			gadgetsOnly:   false,
+			runnerConfig: runnerConfig,
+			generateEvent: func(t *testing.T) error {
+				if err := loadExternalProgram(t); err != nil {
+					return err
+				}
+				return generateEvent(t)
+			},
+			gadgetsOnly: false,
 			expectedEvents: []ExpectedBpfstatsEvent{
 				// programs from trace_open gadget. This introduces a dependency
 				// on the trace_open gadget, but it's almost guaranteed that this
 				// gadget will have these two programs
 				{
 					GadgetImage: gadgetrunner.GetGadgetImageName(testGadgetImage),
+					MapCount:    utils.NormalizedInt,
 					ProgName:    "ig_openat_e",
 					ProgID:      utils.NormalizedInt,
 					ProgType:    "TracePoint",
@@ -95,13 +105,22 @@ func TestBpfstatsGadget(t *testing.T) {
 				},
 				{
 					GadgetImage: gadgetrunner.GetGadgetImageName(testGadgetImage),
+					MapCount:    utils.NormalizedInt,
 					ProgName:    "ig_openat_x",
 					ProgID:      utils.NormalizedInt,
 					ProgType:    "TracePoint",
 					Comms:       comm,
 					Pids:        pids,
 				},
-				// TODO: test external program
+				// external program not belonging to any gadget
+				{
+					MapCount: 0,
+					ProgName: externalProgName,
+					ProgID:   utils.NormalizedInt,
+					ProgType: "SocketFilter",
+					Comms:    comm,
+					Pids:     pids,
+				},
 			},
 		},
 	}
@@ -123,8 +142,7 @@ func TestBpfstatsGadget(t *testing.T) {
 			}
 			onGadgetRun := func(gadgetCtx operators.GadgetContext) error {
 				utils.RunWithRunner(t, runner, func() error {
-					testCase.generateEvent(t)
-					return nil
+					return testCase.generateEvent(t)
 				})
 				return nil
 			}
@@ -146,7 +164,6 @@ func TestBpfstatsGadget(t *testing.T) {
 			gadgetRunner.RunGadget()
 
 			for _, expectedEvent := range testCase.expectedEvents {
-				expectedEvent.MapCount = utils.NormalizedInt
 				expectedEvent.MapMemory = utils.NormalizedStr
 				expectedEvent.Runcount = utils.NormalizedInt
 				expectedEvent.Runtime = utils.NormalizedStr
@@ -157,7 +174,26 @@ func TestBpfstatsGadget(t *testing.T) {
 	}
 }
 
-func generateEvent(t *testing.T) {
+func loadExternalProgram(t *testing.T) error {
+	prog, err := ebpf.NewProgram(&ebpf.ProgramSpec{
+		Name: externalProgName,
+		Type: ebpf.SocketFilter,
+		Instructions: asm.Instructions{
+			asm.Mov.Imm(asm.R0, 0),
+			asm.Return(),
+		},
+		License: "GPL",
+	})
+	if err != nil {
+		return fmt.Errorf("loading external eBPF program: %w", err)
+	}
+	t.Cleanup(func() {
+		prog.Close()
+	})
+	return nil
+}
+
+func generateEvent(t *testing.T) error {
 	// Run a gadget so it's captured by the bpstats gadget
 	opts := gadgetrunner.GadgetRunnerOpts[ExpectedBpfstatsEvent]{
 		Image:   testGadgetImage,
@@ -165,4 +201,6 @@ func generateEvent(t *testing.T) {
 	}
 	gadgetRunner := gadgetrunner.NewGadgetRunner(t, opts)
 	gadgetRunner.RunGadget()
+
+	return nil
 }
