@@ -18,7 +18,9 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -88,10 +90,11 @@ func TestLocalManagerMountNsMap(t *testing.T) {
 	require.NotNil(t, mountnsmap, "Mount namespace map should not be nil")
 }
 
-func currentFdList(t *testing.T) (ret string) {
+func currentFdList(t *testing.T) map[int]string {
 	files, err := os.ReadDir("/proc/self/fd")
 	require.NoError(t, err, "Failed to list fds")
 
+	fds := make(map[int]string, len(files))
 	for _, file := range files {
 		fd, err := strconv.Atoi(file.Name())
 		if err != nil {
@@ -101,24 +104,87 @@ func currentFdList(t *testing.T) (ret string) {
 		if err != nil {
 			continue
 		}
-		ret += fmt.Sprintf("%d: %s\n", fd, dest)
+		fds[fd] = dest
 	}
-	return
+	return fds
 }
 
-func checkFdList(t *testing.T, initialFdList string, attempts int, sleep time.Duration) {
+func leakedFds(initial, current map[int]string) map[int]string {
+	leaked := make(map[int]string)
+	for fd, dest := range current {
+		if initDest, ok := initial[fd]; !ok || initDest != dest {
+			leaked[fd] = dest
+		}
+	}
+	return leaked
+}
+
+func formatFdList(fds map[int]string) string {
+	fdNums := make([]int, 0, len(fds))
+	for fd := range fds {
+		fdNums = append(fdNums, fd)
+	}
+	slices.Sort(fdNums)
+
+	var sb strings.Builder
+	for _, fd := range fdNums {
+		fmt.Fprintf(&sb, "%d: %s\n", fd, fds[fd])
+	}
+	return sb.String()
+}
+
+func checkFdList(t *testing.T, initialFdList map[int]string, attempts int, sleep time.Duration) {
 	for i := 0; ; i++ {
 		finalFdList := currentFdList(t)
-		if initialFdList == finalFdList {
+		leaked := leakedFds(initialFdList, finalFdList)
+		if len(leaked) == 0 {
 			return
 		}
 
 		if i >= (attempts - 1) {
-			require.Failf(t, "fd leaked", "After %d attempts, fd leaked:\n%s\n%s", attempts, initialFdList, finalFdList)
+			require.Failf(t, "fd leaked", "After %d attempts, fd leaked:\nleaked:\n%s\ninitial:\n%s\nfinal:\n%s",
+				attempts, formatFdList(leaked), formatFdList(initialFdList), formatFdList(finalFdList))
 		}
 
 		time.Sleep(sleep)
 	}
+}
+
+func TestCheckFdList(t *testing.T) {
+	r, w, err := os.Pipe()
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_ = r.Close()
+		_ = w.Close()
+	})
+
+	initial := currentFdList(t)
+	require.Contains(t, initial, int(r.Fd()))
+	require.Contains(t, initial, int(w.Fd()))
+	checkFdList(t, initial, 1, 0)
+
+	r2, w2, err := os.Pipe()
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_ = r2.Close()
+		_ = w2.Close()
+	})
+
+	leaked := leakedFds(initial, currentFdList(t))
+	require.Contains(t, leaked, int(r2.Fd()))
+	require.Contains(t, leaked, int(w2.Fd()))
+
+	require.NoError(t, r2.Close())
+	require.NoError(t, w2.Close())
+	require.NoError(t, r.Close())
+	require.NoError(t, w.Close())
+	checkFdList(t, initial, 1, 0)
+
+	require.Equal(t, map[int]string{7: "socket:[99999]"}, leakedFds(
+		map[int]string{0: "/dev/null", 7: "socket:[48145]"},
+		map[int]string{0: "/dev/null", 7: "socket:[99999]"},
+	))
+	require.Equal(t, "2: a\n10: b\n", formatFdList(map[int]string{10: "b", 2: "a"}))
 }
 
 // TestLocalManagerClose tests that resources aren't leaked after calling Close()
